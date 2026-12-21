@@ -92,6 +92,10 @@ struct GatewayConfig {
   // ---- v4 additions: time ----
   char     ntp1[64];           // NTP servers (blank = pool.ntp.org)
   char     ntp2[64];
+  // ---- v5 additions: channel bot region ----
+  uint8_t  bot_scope_mode;     // 0 = same region as the request, 1 = node default, 2 = bot_region, 3 = none
+  uint8_t  bot_region_only;    // 1 = ignore requests that weren't sent in a region
+  char     bot_region[32];
 };
 
 struct OledPage {

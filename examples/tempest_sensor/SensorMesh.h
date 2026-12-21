@@ -120,7 +120,11 @@ protected:
   virtual void addExtraTelemetry(uint8_t requester_permissions, CayenneLPP& telemetry) { }   // gateway hook
   virtual bool includeMcuTemperature() { return true; }
   void sendTextToClient(ClientInfo& to, const char* text, uint32_t delay_millis);          // plain DM
-  void sendGroupText(const mesh::GroupChannel& channel, const char* text, uint32_t delay_millis);   // channel msg
+  // channel msg. scope_mode: 0 = same region as the packet being answered (else default),
+  // 1 = node default region, 2 = region_name, 3 = no region (plain flood)
+  void sendGroupText(const mesh::GroupChannel& channel, const char* text, uint32_t delay_millis,
+                     uint8_t scope_mode = 1, const char* region_name = "");
+  const char* lastRecvRegionName() const;   // region of the packet being handled ("" = none / wildcard)
 
   // Mesh overrides
   float getAirtimeBudgetFactor() const override;

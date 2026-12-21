@@ -112,6 +112,12 @@ Telemetry can't carry labels, so the node also answers in plain English:
   contains "coleman". Each station waits a random 2–8 s before answering, and
   won't answer more often than the cooldown (default 30 s).
 * The trigger word, location name, and °F/°C and inHg/hPa are all on the web page.
+* **Reply region (scope):** channel replies can go out in the same region the
+  request was scoped to (default; falls back to the node's default region), the
+  node's default region, a named region, or no region. A named region doesn't have
+  to be set up on the node unless it's a `$private` one; plain names are treated as
+  auto `#hashtag` regions. "Only answer requests sent in a region" ignores unscoped
+  `wx` requests. Manage the node's own regions with `region` commands in the Console.
 
 MQTT: up to 8 topic mappings, each with its own channel (default 20–27) and LPP
 type. Types: temperature, humidity, pressure, voltage, current, power, energy,

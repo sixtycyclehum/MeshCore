@@ -114,12 +114,13 @@ protected:
     const char* filter;
     if (!matchTrigger(text, c.bot_trigger, filter)) return;
     if (*filter && !containsNoCase(gateway.locationName(), filter) && !containsNoCase(getNodeName(), filter)) return;  // asked for another station
+    if (c.bot_region_only && lastRecvRegionName()[0] == 0) return;   // only answer region-scoped requests
     if (bot_replied_once && millis() - bot_last_reply < (unsigned long)c.bot_cooldown_s * 1000UL) return;
 
     char reply[160];
     gateway.weatherText(reply, sizeof(reply));
     // random 2-8 s wait, so several stations answering the same "wx" don't all key up together
-    sendGroupText(bot_channel, reply, 2000 + (esp_random() % 6000));
+    sendGroupText(bot_channel, reply, 2000 + (esp_random() % 6000), c.bot_scope_mode, c.bot_region);
     bot_last_reply = millis();
     bot_replied_once = true;
   }

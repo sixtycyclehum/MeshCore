@@ -81,7 +81,7 @@ footer{font-size:12px;color:var(--mute);text-align:center;margin:8px 0 24px}a{co
 <div id="con"><span class="h">Any MeshCore command works here, same as the serial monitor. Try: ver, get radio, neighbors, clock, wx, wifi</span>
 </div>
 <form id="cf" class="crow"><input id="ci" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="command"><button type="submit">Run</button></form>
-<div class="chips"><button type="button" class="ghost" data-c="ver">ver</button><button type="button" class="ghost" data-c="get radio">get radio</button><button type="button" class="ghost" data-c="get tx">get tx</button><button type="button" class="ghost" data-c="clock">clock</button><button type="button" class="ghost" data-c="advert">advert</button><button type="button" class="ghost" data-c="wx">wx</button><button type="button" class="ghost" data-c="stats-radio">stats-radio</button><button type="button" class="ghost" data-c="reboot">reboot</button></div>
+<div class="chips"><button type="button" class="ghost" data-c="ver">ver</button><button type="button" class="ghost" data-c="get radio">get radio</button><button type="button" class="ghost" data-c="get tx">get tx</button><button type="button" class="ghost" data-c="clock">clock</button><button type="button" class="ghost" data-c="advert">advert</button><button type="button" class="ghost" data-c="wx">wx</button><button type="button" class="ghost" data-c="stats-radio">stats-radio</button><button type="button" class="ghost" data-c="region">region</button><button type="button" class="ghost" data-c="reboot">reboot</button></div>
 </section>
 
 <form id="f">
@@ -115,8 +115,11 @@ footer{font-size:12px;color:var(--mute);text-align:center;margin:8px 0 24px}a{co
 <div><label>Channel (#hashtag or Public)</label><input name="bot_channel" maxlength="31"></div>
 <div><label>Private channel key (32 hex, optional)</label><input name="bot_key_hex" maxlength="32" placeholder="blank for #hashtag / Public"></div>
 <div><label>Min seconds between channel replies</label><input name="bot_cooldown_s" type="number" min="0" max="3600"></div>
+<div><label>Reply region (scope)</label><select name="bot_scope_mode"><option value="0">Same region as the request</option><option value="1">Node's default region</option><option value="2">This region:</option><option value="3">No region (plain flood)</option></select></div>
+<div id="botreg"><label>Region name</label><input name="bot_region" maxlength="31" placeholder="e.g. us-mi or #mbs"></div>
+<div class="chk"><input type="checkbox" name="bot_region_only" id="bro"><label for="bro" style="margin:0;color:var(--ink)">Only answer requests sent in a region</label></div>
 </div>
-<p class="note" id="wxprev">Anyone logged in can DM the trigger word. On the channel, "<b>wx</b>" gets every station; "<b>wx coleman</b>" gets only stations whose location or name contains "coleman". Each station waits a random 2–8 s before answering, so several can share a channel.</p></section>
+<p class="note" id="wxprev">On the channel, "<b>wx</b>" gets every station; "<b>wx coleman</b>" gets only stations whose location or name contains "coleman". Each station waits a random 2–8 s before answering, so several can share a channel. <b>Reply region</b>: "Same as the request" answers in whatever region the question was scoped to, falling back to the node's default region (set with <code>region</code> commands in the Console). A named region doesn't have to be set up on the node unless it's a <code>$private</code> one.</p></section>
 
 <section><h2>Screen</h2><div class="form">
 <div><label>Info page after waking (seconds)</label><input name="oled_info_s" type="number" min="1" max="255"></div>
@@ -199,13 +202,15 @@ const TZS=[['Eastern (Detroit, New York)','EST5EDT,M3.2.0,M11.1.0'],['Central (C
 const tzsel=$('#tzsel');tzsel.innerHTML=TZS.map(([l,v])=>`<option value="${v}">${l}</option>`).join('')+'<option value="">Custom…</option>';
 function syncTz(){const v=f.tz.value;tzsel.value=TZS.some(t=>t[1]==v)?v:'';$('#tzcustom').style.display=tzsel.value?'none':''}
 tzsel.addEventListener('change',()=>{if(tzsel.value)f.tz.value=tzsel.value;$('#tzcustom').style.display=tzsel.value?'none':''});
+function botReg(){$('#botreg').style.display=f.bot_scope_mode.value=='2'?'':'none'}
+f.bot_scope_mode.addEventListener('change',botReg);
 function chmap(){const c=+f.tempest_channel.value;$('#chmap').innerHTML=`Ch ${c}: air (temp, humidity, pressure) · ${c+1}: wind (direction + avg speed) · ${c+2}: gust · ${c+3}: rain today · ${c+4}: UV + lux · ${c+5}: lightning count (+ km) · ${c+6}: Tempest battery`}
 async function load(){
  const r=await fetch('/api/config');cfg=await r.json();types=cfg.types;
  for(const el of f.elements){if(!el.name||!(el.name in cfg))continue;
   if(el.type=='checkbox')el.checked=!!cfg[el.name];else el.value=cfg[el.name];}
  $('#wpset').textContent=cfg.wifi_pass_set?'(set)':'';$('#mpset').textContent=cfg.mqtt_pass_set?'(set)':'';
- $('#maps').innerHTML=cfg.maps.map(mapRow).join('');chmap();syncTz();
+ $('#maps').innerHTML=cfg.maps.map(mapRow).join('');chmap();syncTz();botReg();
 }
 f.tempest_channel.addEventListener('input',chmap);
 f.addEventListener('submit',async e=>{e.preventDefault();const b={};

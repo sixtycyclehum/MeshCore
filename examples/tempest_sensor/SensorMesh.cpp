@@ -816,7 +816,34 @@ void SensorMesh::sendTextToClient(ClientInfo& to, const char* text, uint32_t del
   }
 }
 
-void SensorMesh::sendGroupText(const mesh::GroupChannel& channel, const char* text, uint32_t delay_millis) {
+const char* SensorMesh::lastRecvRegionName() const {
+  return (recv_pkt_region && !recv_pkt_region->isWildcard()) ? recv_pkt_region->name : "";
+}
+
+void SensorMesh::sendGroupText(const mesh::GroupChannel& channel, const char* text, uint32_t delay_millis,
+                               uint8_t scope_mode, const char* region_name) {
+  // pick the region (transport scope) now, while recv_pkt_region still describes the request
+  TransportKey scope;
+  memset(scope.key, 0, sizeof(scope.key));
+  bool picked = false;
+  if (scope_mode == 0) {
+    picked = recv_pkt_region && !recv_pkt_region->isWildcard()
+          && region_map.getTransportKeysFor(*recv_pkt_region, &scope, 1) > 0;
+  } else if (scope_mode == 2 && region_name && region_name[0]) {
+    RegionEntry* r = region_map.findByName(region_name);
+    if (r) {
+      picked = region_map.getTransportKeysFor(*r, &scope, 1) > 0;
+    } else if (region_name[0] != '$') {   // not defined here: plain names are auto #hashtag regions
+      char tmp[34];
+      snprintf(tmp, sizeof(tmp), "%s%s", region_name[0] == '#' ? "" : "#", region_name);
+      key_store.getAutoKeyFor(0xFFF0, tmp, scope);
+      picked = true;
+    }
+  } else if (scope_mode == 3) {
+    picked = true;   // null key = unscoped flood
+  }
+  if (!picked) scope = default_scope;
+
   uint8_t temp[5 + 160 + 32];
   uint32_t timestamp = getRTCClock()->getCurrentTimeUnique();
   memcpy(temp, &timestamp, 4);
@@ -825,7 +852,7 @@ void SensorMesh::sendGroupText(const mesh::GroupChannel& channel, const char* te
   if (n < 0) return;
   if (n > 150) n = 150;
   auto pkt = createGroupDatagram(PAYLOAD_TYPE_GRP_TXT, channel, temp, 5 + n);
-  if (pkt) sendFloodScoped(default_scope, pkt, delay_millis, _prefs.path_hash_mode + 1);
+  if (pkt) sendFloodScoped(scope, pkt, delay_millis, _prefs.path_hash_mode + 1);
 }
 
 bool SensorMesh::handleIncomingMsg(ClientInfo& from, uint32_t timestamp, uint8_t* data, uint8_t flags, size_t len) {

@@ -297,6 +297,8 @@ void Gateway::setDefaults() {
   _cfg.oled_dim = 40;
   copyStr(_cfg.ntp1, sizeof(_cfg.ntp1), "pool.ntp.org");
   copyStr(_cfg.ntp2, sizeof(_cfg.ntp2), "time.nist.gov");
+  _cfg.bot_scope_mode = 0;
+  _cfg.bot_region_only = 0;
   for (int i = 0; i < GW_MAX_MQTT_MAPS; i++) {
     _cfg.maps[i].channel = 20 + i;
     _cfg.maps[i].type = MAP_ANALOG;
@@ -365,6 +367,9 @@ String Gateway::configJson() {
   d["oled_dim"] = _cfg.oled_dim;
   d["ntp1"] = _cfg.ntp1;
   d["ntp2"] = _cfg.ntp2;
+  d["bot_scope_mode"] = _cfg.bot_scope_mode;
+  d["bot_region_only"] = (bool)_cfg.bot_region_only;
+  d["bot_region"] = _cfg.bot_region;
   JsonArray a = d["maps"].to<JsonArray>();
   for (int i = 0; i < GW_MAX_MQTT_MAPS; i++) {
     const MqttMap& m = _cfg.maps[i];
@@ -450,6 +455,10 @@ bool Gateway::applyConfigJson(const char* body, size_t len, String& err) {
   if (d["ntp2"].is<const char*>()) copyStr(c.ntp2, sizeof(c.ntp2), d["ntp2"]);
   for (char* p = c.ntp1; *p; p++) if (*p == ' ') *p = 0;
   for (char* p = c.ntp2; *p; p++) if (*p == ' ') *p = 0;
+  if (!d["bot_scope_mode"].isNull()) c.bot_scope_mode = constrain(d["bot_scope_mode"].as<int>(), 0, 3);
+  if (!d["bot_region_only"].isNull()) c.bot_region_only = d["bot_region_only"].as<bool>();
+  if (d["bot_region"].is<const char*>()) copyStr(c.bot_region, sizeof(c.bot_region), d["bot_region"]);
+  if (c.bot_enabled && c.bot_scope_mode == 2 && !c.bot_region[0]) { err = "Pick a region name for channel replies"; return false; }
 
   if (d["maps"].is<JsonArrayConst>()) {
     JsonArrayConst a = d["maps"];

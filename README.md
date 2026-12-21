@@ -1,3 +1,24 @@
+> ## 🌦️ This fork: Tempest Weather Gateway for MeshCore (Heltec V3)
+>
+> This branch adds a MeshCore **sensor** firmware that turns a Heltec WiFi LoRa 32 V3 into
+> a mesh weather station for a **WeatherFlow Tempest**. It has:
+> - **Telemetry** channels with the Tempest readings
+> - **Plain-English `wx` replies**, including a channel bot with region support
+> - A **web page** for every setting, with a command console
+> - A **scrolling OLED** weather display
+> - **MQTT** inputs
+> - An optional **packet observer** that reports to up to 8 MQTT hosts (LetsMesh,
+>   MeshMapper, or your own broker)
+>
+> - **Just want to flash it?** Grab the zip from
+>   [Releases](https://github.com/sixtycyclehum/MeshCore/releases), open
+>   https://flasher.meshcore.io, choose **Custom Firmware**, and pick the `-merged.bin` file.
+> - **Docs:** [`examples/tempest_sensor/README.md`](examples/tempest_sensor/README.md)
+> - **Build it yourself:** `pio run -e Heltec_v3_tempest_gateway`
+>
+> Unofficial and not affiliated with the MeshCore project; everything below is upstream
+> MeshCore's own README. Upstream: https://github.com/meshcore-dev/MeshCore
+
 ## About MeshCore
 
 MeshCore is a lightweight, portable C++ library that enables multi-hop packet routing for embedded projects using LoRa and other packet radios. It is designed for developers who want to create resilient, decentralized communication networks that work without the internet.

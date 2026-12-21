@@ -295,6 +295,8 @@ void Gateway::setDefaults() {
   _cfg.oled_page_s = 4;
   _cfg.oled_scroll_min = 3;
   _cfg.oled_dim = 40;
+  copyStr(_cfg.ntp1, sizeof(_cfg.ntp1), "pool.ntp.org");
+  copyStr(_cfg.ntp2, sizeof(_cfg.ntp2), "time.nist.gov");
   for (int i = 0; i < GW_MAX_MQTT_MAPS; i++) {
     _cfg.maps[i].channel = 20 + i;
     _cfg.maps[i].type = MAP_ANALOG;
@@ -361,6 +363,8 @@ String Gateway::configJson() {
   d["oled_page_s"] = _cfg.oled_page_s;
   d["oled_scroll_min"] = _cfg.oled_scroll_min;
   d["oled_dim"] = _cfg.oled_dim;
+  d["ntp1"] = _cfg.ntp1;
+  d["ntp2"] = _cfg.ntp2;
   JsonArray a = d["maps"].to<JsonArray>();
   for (int i = 0; i < GW_MAX_MQTT_MAPS; i++) {
     const MqttMap& m = _cfg.maps[i];
@@ -442,6 +446,10 @@ bool Gateway::applyConfigJson(const char* body, size_t len, String& err) {
   if (!d["oled_page_s"].isNull()) c.oled_page_s = constrain(d["oled_page_s"].as<int>(), 1, 60);
   if (!d["oled_scroll_min"].isNull()) c.oled_scroll_min = constrain(d["oled_scroll_min"].as<int>(), 0, 240);
   if (!d["oled_dim"].isNull()) c.oled_dim = constrain(d["oled_dim"].as<int>(), 1, 255);
+  if (d["ntp1"].is<const char*>()) copyStr(c.ntp1, sizeof(c.ntp1), d["ntp1"]);
+  if (d["ntp2"].is<const char*>()) copyStr(c.ntp2, sizeof(c.ntp2), d["ntp2"]);
+  for (char* p = c.ntp1; *p; p++) if (*p == ' ') *p = 0;
+  for (char* p = c.ntp2; *p; p++) if (*p == ' ') *p = 0;
 
   if (d["maps"].is<JsonArrayConst>()) {
     JsonArrayConst a = d["maps"];
@@ -497,7 +505,8 @@ void Gateway::wifiLoop() {
     _wifi_down_since = 0;
     if (!udp_started) { udp.begin(TEMPEST_UDP_PORT); udp_started = true; }
     if (!ntp_started) {
-      configTzTime(_cfg.tz, "pool.ntp.org", "time.nist.gov");
+      // the SNTP client keeps these pointers; _cfg lives for the whole run
+      configTzTime(_cfg.tz, _cfg.ntp1[0] ? _cfg.ntp1 : "pool.ntp.org", _cfg.ntp2[0] ? _cfg.ntp2 : nullptr);
       ntp_started = true;
     }
     if (_ap_started_at == 0) _ap_started_at = now;     // "connected since"
@@ -733,6 +742,14 @@ String Gateway::statusJson() {
   w["ap"] = _ap_active ? _ap_name : "";
   time_t now = time(nullptr);
   d["time"] = now > 1700000000 ? (uint32_t)now : 0;
+  if (now > 1700000000) {
+    char lt[40];
+    struct tm tmv;
+    localtime_r(&now, &tmv);
+    strftime(lt, sizeof(lt), "%a %b %e %l:%M %p %Z", &tmv);
+    d["local_time"] = lt;
+  }
+  d["ntp"] = _cfg.ntp1;
 
   lock();
   TempestData t = _tempest;

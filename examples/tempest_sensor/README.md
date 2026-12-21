@@ -23,6 +23,10 @@ folder. Inside it, PlatformIO trips over the repo's `native` test environment.
 If Wi-Fi drops for 30 s the set-up AP comes back. It turns off again 2 min after
 Wi-Fi reconnects.
 
+The Wi-Fi section also has the **time zone** (pick from a list, or enter a POSIX
+string) and two **NTP servers** (default `pool.ntp.org` and `time.nist.gov`; your
+router works too). The page header shows the node's clock and whether it has synced.
+
 Wi-Fi can also be set from the CLI (serial or remote admin):
 `wifi ssid MyNet`, `wifi pass secret`, `wifi apply`.
 

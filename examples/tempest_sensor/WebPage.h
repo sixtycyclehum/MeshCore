@@ -50,7 +50,7 @@ details.slot[open]>summary{border-bottom:1px solid var(--line)}
 .mem{font-size:13px;color:var(--mute)}
 footer{font-size:12px;color:var(--mute);text-align:center;margin:8px 0 24px}a{color:var(--acc)}
 </style></head><body><main>
-<header><h1 id="node">Tempest gateway</h1><span id="wifi" class="pill">Wi-Fi</span><span id="tp" class="pill">Tempest</span><span id="mq" class="pill">MQTT</span></header>
+<header><h1 id="node">Tempest gateway</h1><span id="wifi" class="pill">Wi-Fi</span><span id="tp" class="pill">Tempest</span><span id="mq" class="pill">MQTT</span><span id="clk" class="pill">Clock</span></header>
 
 <section><h2>Tempest now</h2><div class="grid" id="wx"><div class="c">Waiting for data…</div></div>
 <p class="note" id="wxnote"></p></section>
@@ -88,7 +88,10 @@ footer{font-size:12px;color:var(--mute);text-align:center;margin:8px 0 24px}a{co
 <section><h2>Wi-Fi</h2><div class="form">
 <div><label>Network name (SSID)</label><input name="wifi_ssid" maxlength="32"></div>
 <div><label>Password <span id="wpset"></span></label><input name="wifi_pass" type="password" maxlength="64" placeholder="leave blank to keep"></div>
-<div><label>Time zone (POSIX)</label><input name="tz" maxlength="47"></div>
+<div><label>Time zone</label><select id="tzsel"></select></div>
+<div id="tzcustom"><label>Time zone (POSIX string)</label><input name="tz" maxlength="47"></div>
+<div><label>NTP server 1</label><input name="ntp1" maxlength="63" placeholder="pool.ntp.org"></div>
+<div><label>NTP server 2 (optional)</label><input name="ntp2" maxlength="63" placeholder="time.nist.gov"></div>
 </div></section>
 
 <section><h2>Tempest</h2><div class="form">
@@ -169,6 +172,7 @@ async function status(){
  $('#node').textContent=s.node||'Tempest gateway';
  const w=s.wifi;pill($('#wifi'),w.connected?`Wi-Fi ${w.ssid} · ${w.ip} · ${w.rssi} dBm`:(w.ap?`Set-up AP ${w.ap}`:'Wi-Fi down'),w.connected);
  const t=s.tempest;pill($('#tp'),!t.enabled?'Tempest off':t.fresh?`Tempest ${t.serial||''}`:'Tempest: no data',t.enabled?t.fresh:null);
+ pill($('#clk'),s.time?`${s.local_time||new Date(s.time*1000).toLocaleString()}`:`Clock not set (NTP ${s.ntp||'?'})`,s.time?true:false);
  const m=s.mqtt;pill($('#mq'),!m.enabled?'MQTT off':m.connected?'MQTT connected':'MQTT disconnected',m.enabled?m.connected:null);
  if(t.temp_c!=null){const wu=s.wind_units,ru=s.rain_units,F=t.temp_c*9/5+32;
   $('#wx').innerHTML=tile('Temperature',fmt(F,1),'°F',fmt(t.temp_c,1)+' °C')+tile('Humidity',fmt(t.humidity,0),'%')+
@@ -188,13 +192,20 @@ function mapRow(m,i){return `<tr><td class="n">${i+1}</td><td><input type="check
 <td><select data-k="type">${types.map(t=>`<option ${t==m.type?'selected':''}>${t}</option>`).join('')}</select></td>
 <td><input data-k="channel" type="number" min="2" max="255" value="${m.channel}"></td>
 <td><input data-k="scale" type="number" step="any" value="${m.scale}"></td><td><input data-k="offset" type="number" step="any" value="${m.offset}"></td></tr>`}
+const TZS=[['Eastern (Detroit, New York)','EST5EDT,M3.2.0,M11.1.0'],['Central (Chicago)','CST6CDT,M3.2.0,M11.1.0'],['Mountain (Denver)','MST7MDT,M3.2.0,M11.1.0'],
+['Arizona (no DST)','MST7'],['Pacific (Los Angeles)','PST8PDT,M3.2.0,M11.1.0'],['Alaska','AKST9AKDT,M3.2.0,M11.1.0'],['Hawaii','HST10'],['Atlantic (Halifax)','AST4ADT,M3.2.0,M11.1.0'],
+['Newfoundland','NST3:30NDT,M3.2.0,M11.1.0'],['UK / Ireland','GMT0BST,M3.5.0/1,M10.5.0'],['Central Europe','CET-1CEST,M3.5.0,M10.5.0/3'],['Eastern Europe','EET-2EEST,M3.5.0/3,M10.5.0/4'],
+['Australia East (Sydney)','AEST-10AEDT,M10.1.0,M4.1.0/3'],['Australia (Brisbane)','AEST-10'],['New Zealand','NZST-12NZDT,M9.5.0,M4.1.0/3'],['UTC','UTC0']];
+const tzsel=$('#tzsel');tzsel.innerHTML=TZS.map(([l,v])=>`<option value="${v}">${l}</option>`).join('')+'<option value="">Custom…</option>';
+function syncTz(){const v=f.tz.value;tzsel.value=TZS.some(t=>t[1]==v)?v:'';$('#tzcustom').style.display=tzsel.value?'none':''}
+tzsel.addEventListener('change',()=>{if(tzsel.value)f.tz.value=tzsel.value;$('#tzcustom').style.display=tzsel.value?'none':''});
 function chmap(){const c=+f.tempest_channel.value;$('#chmap').innerHTML=`Ch ${c}: air (temp, humidity, pressure) · ${c+1}: wind (direction + avg speed) · ${c+2}: gust · ${c+3}: rain today · ${c+4}: UV + lux · ${c+5}: lightning count (+ km) · ${c+6}: Tempest battery`}
 async function load(){
  const r=await fetch('/api/config');cfg=await r.json();types=cfg.types;
  for(const el of f.elements){if(!el.name||!(el.name in cfg))continue;
   if(el.type=='checkbox')el.checked=!!cfg[el.name];else el.value=cfg[el.name];}
  $('#wpset').textContent=cfg.wifi_pass_set?'(set)':'';$('#mpset').textContent=cfg.mqtt_pass_set?'(set)':'';
- $('#maps').innerHTML=cfg.maps.map(mapRow).join('');chmap();
+ $('#maps').innerHTML=cfg.maps.map(mapRow).join('');chmap();syncTz();
 }
 f.tempest_channel.addEventListener('input',chmap);
 f.addEventListener('submit',async e=>{e.preventDefault();const b={};

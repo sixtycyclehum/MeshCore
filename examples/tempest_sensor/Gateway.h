@@ -89,6 +89,9 @@ struct GatewayConfig {
   uint8_t  oled_page_s;        // seconds per weather page
   uint8_t  oled_scroll_min;    // minutes of weather scrolling before blanking (0 = never blank)
   uint8_t  oled_dim;           // contrast while scrolling, 1-255 (full brightness is 207)
+  // ---- v4 additions: time ----
+  char     ntp1[64];           // NTP servers (blank = pool.ntp.org)
+  char     ntp2[64];
 };
 
 struct OledPage {

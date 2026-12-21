@@ -1,0 +1,170 @@
+#pragma once
+//
+// Tempest + MQTT -> MeshCore telemetry gateway
+//
+// Runs Wi-Fi, the Tempest UDP listener, the MQTT client and the web UI in a
+// FreeRTOS task on core 0, so the mesh loop on core 1 is never blocked by
+// network I/O. The latest readings are cached under a mutex and copied into
+// the Cayenne LPP telemetry reply whenever someone on the mesh asks.
+//
+
+#include <Arduino.h>
+#include <CayenneLPP.h>
+
+#define GW_MAX_MQTT_MAPS   8
+#define GW_CONFIG_VERSION  1
+
+// how wind speed / rain are reported over LPP (as 0.01-resolution analog values)
+enum WindUnits : uint8_t { WIND_MPH = 0, WIND_MS = 1, WIND_KPH = 2, WIND_KNOTS = 3 };
+enum RainUnits : uint8_t { RAIN_IN = 0, RAIN_MM = 1 };
+
+// LPP types an MQTT value can be published as
+enum MapType : uint8_t {
+  MAP_TEMPERATURE = 0,  // degC, 0.1
+  MAP_HUMIDITY,         // %RH, 0.5
+  MAP_PRESSURE,         // hPa, 0.1
+  MAP_VOLTAGE,          // V, 0.01
+  MAP_CURRENT,          // A, 0.001
+  MAP_POWER,            // W, 1
+  MAP_ENERGY,           // kWh, 0.001
+  MAP_PERCENTAGE,       // %, 1
+  MAP_LUMINOSITY,       // lux, 1
+  MAP_ANALOG,           // any number, 0.01, +/-327
+  MAP_GENERIC,          // unsigned whole number
+  MAP_DISTANCE,         // m, 0.001
+  MAP_DIRECTION,        // deg, 1
+  MAP_CONCENTRATION,    // ppm, 1
+  MAP_SWITCH,           // 0/1 (accepts ON/OFF, true/false)
+  MAP_TYPE_COUNT
+};
+
+struct MqttMap {
+  uint8_t enabled;
+  uint8_t type;          // MapType
+  uint8_t channel;       // LPP channel
+  uint8_t _pad;
+  char    topic[96];
+  char    json_key[48];  // empty = whole payload is the number; else dotted path, e.g. "sensor.temp" or "values.0"
+  float   scale;         // value = raw * scale + offset
+  float   offset;
+};
+
+struct GatewayConfig {
+  uint16_t version;
+  // Wi-Fi
+  char wifi_ssid[33];
+  char wifi_pass[65];
+  char tz[48];             // POSIX TZ string, used for NTP time and the midnight rain reset
+  // Tempest
+  uint8_t tempest_enabled;
+  uint8_t tempest_channel; // base LPP channel; uses this channel and the next 4
+  uint8_t wind_units;      // WindUnits
+  uint8_t rain_units;      // RainUnits
+  float   elevation_m;     // station elevation, for sea-level pressure (0 = report station pressure)
+  uint16_t stale_minutes;  // drop readings older than this from telemetry
+  // MQTT
+  uint8_t  mqtt_enabled;
+  uint8_t  guest_access;   // 1 = guests (no environment permission) still get the weather/MQTT values
+  char     mqtt_host[64];
+  uint16_t mqtt_port;
+  char     mqtt_user[33];
+  char     mqtt_pass[65];
+  char     mqtt_client_id[33];
+  MqttMap  maps[GW_MAX_MQTT_MAPS];
+};
+
+struct TempestData {
+  bool     valid;
+  uint32_t last_obs_millis;    // millis() when the last obs_st arrived
+  uint32_t obs_epoch;
+  char     serial[24];
+  float    temp_c;
+  float    humidity;
+  float    station_pressure_mb;
+  float    lux;
+  float    uv;
+  float    solar_wm2;
+  float    wind_lull_ms, wind_avg_ms, wind_gust_ms;
+  float    wind_dir_deg;
+  float    battery_v;
+  float    rain_today_mm;
+  int      rain_day;           // local day-of-year the rain total belongs to (-1 = unknown)
+  float    last_strike_km;
+  uint32_t last_strike_epoch;
+  uint16_t strikes_last_hour;
+  // rapid_wind (every ~3 s), shown on the web page only
+  float    rapid_wind_ms;
+  float    rapid_wind_dir;
+  int      rssi_hub;
+};
+
+struct MqttValue {
+  bool     valid;
+  float    value;
+  uint32_t last_millis;
+};
+
+class Gateway {
+public:
+  void begin(const char* node_name, const char* admin_password);
+
+  // called from the mesh loop (core 1)
+  void addTelemetry(uint8_t perms, CayenneLPP& lpp);
+  bool getTempest(TempestData& out);       // returns false if no fresh data
+  uint32_t takeNtpTime();                  // non-zero once, after the first NTP sync
+  bool handleCommand(char* command, char* reply);   // "wifi ...", "wx" CLI
+  uint8_t tempestChannel() const { return _cfg.tempest_channel; }
+
+  // helpers shared with the web UI
+  float windToUnits(float ms) const;
+  float rainToUnits(float mm) const;
+  float seaLevelPressure(float station_mb, float temp_c) const;
+  const char* windUnitName() const;
+  const char* rainUnitName() const;
+
+  // used internally by the network task / web handlers
+  void taskLoop();
+  String statusJson();
+  String configJson();
+  bool   applyConfigJson(const char* body, size_t len, String& err);
+
+  const char* nodeName() const { return _node_name; }
+  const char* adminPassword() const { return _admin_password; }
+  void requestRestart(uint32_t delay_ms) { _restart_at = millis() + delay_ms; }
+
+private:
+  void loadConfig();
+  void saveConfig();
+  void setDefaults();
+  void startWifi();
+  void wifiLoop();
+  void udpLoop();
+  void mqttLoop();
+  void handleTempestPacket(const char* buf, size_t len);
+  void handleMqttMessage(const char* topic, const uint8_t* payload, unsigned int len);
+  void startWeb();
+  void lock();
+  void unlock();
+  bool fresh(uint32_t last_millis) const;
+  static void addMapped(CayenneLPP& lpp, uint8_t type, uint8_t channel, float v);
+
+  GatewayConfig _cfg;
+  TempestData   _tempest;
+  MqttValue     _mqtt_vals[GW_MAX_MQTT_MAPS];
+  uint16_t      _strike_bins[60];      // per-minute lightning counts
+  uint32_t      _strike_bin_minute[60];
+
+  const char*   _node_name;
+  const char*   _admin_password;
+  void*         _mutex;
+  volatile uint32_t _ntp_time;
+  volatile bool _ntp_reported;
+  volatile uint32_t _restart_at;
+  bool          _ap_active;
+  uint32_t      _wifi_down_since;
+  uint32_t      _next_mqtt_attempt;
+  uint32_t      _ap_started_at;     // millis() Wi-Fi came up (0 = down)
+  char          _ap_name[32];
+};
+
+extern Gateway gateway;

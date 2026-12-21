@@ -1,0 +1,835 @@
+#include "Gateway.h"
+
+#include <WiFi.h>
+#include <WiFiUdp.h>
+#include <Preferences.h>
+#include <PubSubClient.h>
+#include <ArduinoJson.h>
+#include <AsyncTCP.h>
+#include <ESPAsyncWebServer.h>
+#include <AsyncElegantOTA.h>
+#include <time.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/semphr.h>
+#include <helpers/SensorManager.h>   // TELEM_PERM_*, TELEM_CHANNEL_SELF
+
+#include "WebPage.h"
+
+#define TEMPEST_UDP_PORT      50222
+#define AP_FALLBACK_MS        30000UL    // start the set-up access point after this long without Wi-Fi
+#define AP_LINGER_MS          120000UL   // keep the AP up this long after Wi-Fi connects
+#define MQTT_RETRY_MS         15000UL
+#define NTP_PUSH_INTERVAL_MS  600000UL
+
+Gateway gateway;
+
+static WiFiUDP        udp;
+static WiFiClient     mqtt_net;
+static PubSubClient   mqtt(mqtt_net);
+static AsyncWebServer* web = nullptr;
+static bool           udp_started = false;
+static bool           ntp_started = false;
+static uint32_t       next_ntp_push = 0;
+
+// Rain total survives soft reboots (config saves, OTA), but not a power cycle
+RTC_NOINIT_ATTR static uint32_t rtc_rain_magic;
+RTC_NOINIT_ATTR static float    rtc_rain_mm;
+RTC_NOINIT_ATTR static int      rtc_rain_day;
+#define RAIN_MAGIC 0x7E57A1A1
+
+/* ------------------------------------------------------------------ helpers */
+
+static void macTail(uint8_t& a, uint8_t& b) {   // last two MAC bytes; works before Wi-Fi starts
+  uint64_t m = ESP.getEfuseMac();
+  a = (m >> 32) & 0xFF;
+  b = (m >> 40) & 0xFF;
+}
+
+static void copyStr(char* dest, size_t sz, const char* src) {
+  if (!src) src = "";
+  strncpy(dest, src, sz - 1);
+  dest[sz - 1] = 0;
+}
+
+static const char* mapTypeNames[MAP_TYPE_COUNT] = {
+  "temperature", "humidity", "pressure", "voltage", "current", "power", "energy",
+  "percentage", "luminosity", "analog", "generic", "distance", "direction", "concentration", "switch"
+};
+
+static int mapTypeFromName(const char* n) {
+  for (int i = 0; i < MAP_TYPE_COUNT; i++) if (strcasecmp(n, mapTypeNames[i]) == 0) return i;
+  return -1;
+}
+
+// MQTT topic filter match, with + and # wildcards
+static bool topicMatches(const char* filter, const char* topic) {
+  while (*filter) {
+    if (*filter == '#') return true;
+    if (*filter == '+') {
+      while (*topic && *topic != '/') topic++;
+      filter++;
+      continue;
+    }
+    if (*filter != *topic) return false;
+    filter++; topic++;
+  }
+  return *topic == 0;
+}
+
+// parse "21.5", "ON", "off", "true", "open" ... into a float
+static bool parseScalar(const char* s, float& out) {
+  while (*s == ' ' || *s == '"') s++;
+  if (strncasecmp(s, "on", 2) == 0 && (s[2] == 0 || s[2] == '"')) { out = 1; return true; }
+  if (strncasecmp(s, "off", 3) == 0) { out = 0; return true; }
+  if (strncasecmp(s, "true", 4) == 0) { out = 1; return true; }
+  if (strncasecmp(s, "false", 5) == 0) { out = 0; return true; }
+  if (strncasecmp(s, "open", 4) == 0) { out = 1; return true; }
+  if (strncasecmp(s, "closed", 6) == 0) { out = 0; return true; }
+  char* end;
+  float v = strtof(s, &end);
+  if (end == s || isnan(v)) return false;
+  out = v;
+  return true;
+}
+
+static bool variantToFloat(JsonVariantConst v, float& out) {
+  if (v.isNull()) return false;
+  if (v.is<bool>()) { out = v.as<bool>() ? 1 : 0; return true; }
+  if (v.is<float>()) { out = v.as<float>(); return true; }
+  if (v.is<const char*>()) return parseScalar(v.as<const char*>(), out);
+  return false;
+}
+
+static bool getObs(JsonArrayConst a, int i, float& out) {
+  if (i >= (int)a.size()) return false;
+  JsonVariantConst v = a[i];
+  if (v.isNull() || !v.is<float>()) return false;
+  out = v.as<float>();
+  return true;
+}
+
+/* ------------------------------------------------------------------ public */
+
+void Gateway::lock()   { xSemaphoreTake((SemaphoreHandle_t)_mutex, portMAX_DELAY); }
+void Gateway::unlock() { xSemaphoreGive((SemaphoreHandle_t)_mutex); }
+
+static void gatewayTask(void* arg) {
+  for (;;) {
+    ((Gateway*)arg)->taskLoop();
+    vTaskDelay(pdMS_TO_TICKS(10));
+  }
+}
+
+void Gateway::begin(const char* node_name, const char* admin_password) {
+  _node_name = node_name;
+  _admin_password = admin_password;
+  _mutex = xSemaphoreCreateMutex();
+  memset(&_tempest, 0, sizeof(_tempest));
+  memset(_mqtt_vals, 0, sizeof(_mqtt_vals));
+  memset(_strike_bins, 0, sizeof(_strike_bins));
+  memset(_strike_bin_minute, 0, sizeof(_strike_bin_minute));
+  _tempest.rain_day = -1;
+  if (rtc_rain_magic == RAIN_MAGIC) {
+    _tempest.rain_today_mm = rtc_rain_mm;
+    _tempest.rain_day = rtc_rain_day;
+  }
+  _ntp_time = 0;
+  _ntp_reported = false;
+  _restart_at = 0;
+  _ap_active = false;
+  _wifi_down_since = millis();
+  _next_mqtt_attempt = 0;
+  _ap_started_at = 0;
+
+  uint8_t m4, m5;
+  macTail(m4, m5);
+  snprintf(_ap_name, sizeof(_ap_name), "Tempest-GW-%02X%02X", m4, m5);
+
+  loadConfig();
+  setenv("TZ", _cfg.tz, 1);
+  tzset();
+
+  startWifi();
+  startWeb();
+
+  // network work lives on core 0, away from the mesh loop on core 1
+  xTaskCreatePinnedToCore(gatewayTask, "gateway", 8192, this, 1, NULL, 0);
+}
+
+bool Gateway::fresh(uint32_t last_millis) const {
+  return (millis() - last_millis) < (uint32_t)_cfg.stale_minutes * 60000UL;
+}
+
+float Gateway::windToUnits(float ms) const {
+  switch (_cfg.wind_units) {
+    case WIND_MS:    return ms;
+    case WIND_KPH:   return ms * 3.6f;
+    case WIND_KNOTS: return ms * 1.943844f;
+    default:         return ms * 2.236936f;
+  }
+}
+const char* Gateway::windUnitName() const {
+  switch (_cfg.wind_units) {
+    case WIND_MS: return "m/s"; case WIND_KPH: return "km/h"; case WIND_KNOTS: return "kt"; default: return "mph";
+  }
+}
+float Gateway::rainToUnits(float mm) const { return _cfg.rain_units == RAIN_MM ? mm : mm / 25.4f; }
+const char* Gateway::rainUnitName() const { return _cfg.rain_units == RAIN_MM ? "mm" : "in"; }
+
+float Gateway::seaLevelPressure(float p, float t) const {
+  float h = _cfg.elevation_m;
+  if (h == 0) return p;
+  return p * powf(1.0f - (0.0065f * h) / (t + 0.0065f * h + 273.15f), -5.257f);
+}
+
+void Gateway::addMapped(CayenneLPP& lpp, uint8_t type, uint8_t ch, float v) {
+  switch (type) {
+    case MAP_TEMPERATURE:   lpp.addTemperature(ch, v); break;
+    case MAP_HUMIDITY:      lpp.addRelativeHumidity(ch, constrain(v, 0.0f, 100.0f)); break;
+    case MAP_PRESSURE:      lpp.addBarometricPressure(ch, v); break;
+    case MAP_VOLTAGE:       lpp.addVoltage(ch, v); break;
+    case MAP_CURRENT:       lpp.addCurrent(ch, v); break;
+    case MAP_POWER:         lpp.addPower(ch, v); break;
+    case MAP_ENERGY:        lpp.addEnergy(ch, v); break;
+    case MAP_PERCENTAGE:    lpp.addPercentage(ch, (uint32_t)constrain(v, 0.0f, 100.0f)); break;
+    case MAP_LUMINOSITY:    lpp.addLuminosity(ch, (uint32_t)constrain(v, 0.0f, 65535.0f)); break;
+    case MAP_ANALOG:        lpp.addAnalogInput(ch, constrain(v, -327.0f, 327.0f)); break;
+    case MAP_GENERIC:       lpp.addGenericSensor(ch, v < 0 ? 0 : v); break;
+    case MAP_DISTANCE:      lpp.addDistance(ch, v < 0 ? 0 : v); break;
+    case MAP_DIRECTION:     lpp.addDirection(ch, v); break;
+    case MAP_CONCENTRATION: lpp.addConcentration(ch, (uint32_t)(v < 0 ? 0 : v)); break;
+    case MAP_SWITCH:        lpp.addSwitch(ch, v != 0 ? 1 : 0); break;
+  }
+}
+
+void Gateway::addTelemetry(uint8_t perms, CayenneLPP& lpp) {
+  // snapshot under the lock, then build the LPP outside it
+  lock();
+  bool allowed = (perms & TELEM_PERM_ENVIRONMENT) || _cfg.guest_access;
+  TempestData t = _tempest;
+  bool t_ok = _cfg.tempest_enabled && t.valid && fresh(t.last_obs_millis);
+  uint8_t T = _cfg.tempest_channel;
+  MqttMap maps[GW_MAX_MQTT_MAPS];
+  MqttValue vals[GW_MAX_MQTT_MAPS];
+  bool mqtt_on = _cfg.mqtt_enabled;
+  memcpy(maps, _cfg.maps, sizeof(maps));
+  memcpy(vals, _mqtt_vals, sizeof(vals));
+  unlock();
+
+  if (!allowed) return;
+
+  if (t_ok) {
+    lpp.addTemperature(T, t.temp_c);
+    lpp.addRelativeHumidity(T, t.humidity);
+    lpp.addBarometricPressure(T, seaLevelPressure(t.station_pressure_mb, t.temp_c));
+    lpp.addDirection(T, t.wind_dir_deg);
+    lpp.addVoltage(T, t.battery_v);
+    lpp.addAnalogInput(T, windToUnits(t.wind_avg_ms));          // wind average
+    lpp.addAnalogInput(T + 1, windToUnits(t.wind_gust_ms));     // wind gust
+    lpp.addAnalogInput(T + 2, rainToUnits(t.rain_today_mm));    // rain since local midnight
+    lpp.addAnalogInput(T + 3, t.uv);                            // UV index
+    lpp.addGenericSensor(T + 3, t.lux);                         // illuminance, lux (can exceed 65535)
+    lpp.addGenericSensor(T + 4, t.strikes_last_hour);           // lightning strikes, last 60 min
+    if (t.strikes_last_hour > 0) {
+      lpp.addAnalogInput(T + 4, t.last_strike_km);              // last strike distance, km
+    }
+  }
+
+  if (mqtt_on) {
+    for (int i = 0; i < GW_MAX_MQTT_MAPS; i++) {
+      if (!maps[i].enabled || !vals[i].valid) continue;
+      if ((millis() - vals[i].last_millis) >= (uint32_t)_cfg.stale_minutes * 60000UL) continue;
+      addMapped(lpp, maps[i].type, maps[i].channel, vals[i].value);
+    }
+  }
+}
+
+bool Gateway::getTempest(TempestData& out) {
+  lock();
+  out = _tempest;
+  bool ok = _cfg.tempest_enabled && _tempest.valid && fresh(_tempest.last_obs_millis);
+  unlock();
+  return ok;
+}
+
+uint32_t Gateway::takeNtpTime() {
+  uint32_t t = _ntp_time;
+  _ntp_time = 0;
+  return t;
+}
+
+/* ------------------------------------------------------------------ config */
+
+void Gateway::setDefaults() {
+  memset(&_cfg, 0, sizeof(_cfg));
+  _cfg.version = GW_CONFIG_VERSION;
+  copyStr(_cfg.tz, sizeof(_cfg.tz), "EST5EDT,M3.2.0,M11.1.0");
+  _cfg.tempest_enabled = 1;
+  _cfg.tempest_channel = 10;
+  _cfg.wind_units = WIND_MPH;
+  _cfg.rain_units = RAIN_IN;
+  _cfg.elevation_m = 0;
+  _cfg.stale_minutes = 10;
+  _cfg.mqtt_enabled = 0;
+  _cfg.guest_access = 1;
+  _cfg.mqtt_port = 1883;
+  uint8_t m4, m5;
+  macTail(m4, m5);
+  snprintf(_cfg.mqtt_client_id, sizeof(_cfg.mqtt_client_id), "meshcore-tempest-%02x%02x", m4, m5);
+  for (int i = 0; i < GW_MAX_MQTT_MAPS; i++) {
+    _cfg.maps[i].channel = 20 + i;
+    _cfg.maps[i].type = MAP_ANALOG;
+    _cfg.maps[i].scale = 1.0f;
+  }
+}
+
+void Gateway::loadConfig() {
+  Preferences p;
+  p.begin("tempestgw", true);
+  size_t n = p.getBytesLength("cfg");
+  bool ok = false;
+  if (n == sizeof(_cfg)) {
+    p.getBytes("cfg", &_cfg, sizeof(_cfg));
+    ok = _cfg.version == GW_CONFIG_VERSION;
+  }
+  p.end();
+  if (!ok) setDefaults();
+}
+
+void Gateway::saveConfig() {
+  Preferences p;
+  p.begin("tempestgw", false);
+  p.putBytes("cfg", &_cfg, sizeof(_cfg));
+  p.end();
+}
+
+String Gateway::configJson() {
+  JsonDocument d;
+  lock();
+  d["wifi_ssid"] = _cfg.wifi_ssid;
+  d["wifi_pass_set"] = _cfg.wifi_pass[0] != 0;
+  d["tz"] = _cfg.tz;
+  d["tempest_enabled"] = (bool)_cfg.tempest_enabled;
+  d["tempest_channel"] = _cfg.tempest_channel;
+  d["wind_units"] = _cfg.wind_units;
+  d["rain_units"] = _cfg.rain_units;
+  d["elevation_m"] = _cfg.elevation_m;
+  d["stale_minutes"] = _cfg.stale_minutes;
+  d["guest_access"] = (bool)_cfg.guest_access;
+  d["mqtt_enabled"] = (bool)_cfg.mqtt_enabled;
+  d["mqtt_host"] = _cfg.mqtt_host;
+  d["mqtt_port"] = _cfg.mqtt_port;
+  d["mqtt_user"] = _cfg.mqtt_user;
+  d["mqtt_pass_set"] = _cfg.mqtt_pass[0] != 0;
+  d["mqtt_client_id"] = _cfg.mqtt_client_id;
+  JsonArray a = d["maps"].to<JsonArray>();
+  for (int i = 0; i < GW_MAX_MQTT_MAPS; i++) {
+    const MqttMap& m = _cfg.maps[i];
+    JsonObject o = a.add<JsonObject>();
+    o["enabled"] = (bool)m.enabled;
+    o["topic"] = m.topic;
+    o["json_key"] = m.json_key;
+    o["type"] = mapTypeNames[m.type < MAP_TYPE_COUNT ? m.type : MAP_ANALOG];
+    o["channel"] = m.channel;
+    o["scale"] = m.scale;
+    o["offset"] = m.offset;
+  }
+  unlock();
+  JsonArray types = d["types"].to<JsonArray>();
+  for (int i = 0; i < MAP_TYPE_COUNT; i++) types.add(mapTypeNames[i]);
+  String out;
+  serializeJson(d, out);
+  return out;
+}
+
+bool Gateway::applyConfigJson(const char* body, size_t len, String& err) {
+  JsonDocument d;
+  if (deserializeJson(d, body, len)) { err = "bad JSON"; return false; }
+
+  GatewayConfig c;
+  lock();
+  c = _cfg;
+  unlock();
+
+  if (d["wifi_ssid"].is<const char*>()) copyStr(c.wifi_ssid, sizeof(c.wifi_ssid), d["wifi_ssid"]);
+  if (d["wifi_pass"].is<const char*>() && strlen(d["wifi_pass"].as<const char*>()) > 0)
+    copyStr(c.wifi_pass, sizeof(c.wifi_pass), d["wifi_pass"]);
+  if (d["wifi_pass_clear"] | false) c.wifi_pass[0] = 0;
+  if (d["tz"].is<const char*>()) copyStr(c.tz, sizeof(c.tz), d["tz"]);
+  if (!d["tempest_enabled"].isNull()) c.tempest_enabled = d["tempest_enabled"].as<bool>();
+  if (!d["tempest_channel"].isNull()) {
+    int ch = d["tempest_channel"].as<int>();
+    if (ch < 2 || ch > 250) { err = "Tempest channel must be 2-250 (it uses 5 channels)"; return false; }
+    c.tempest_channel = ch;
+  }
+  if (!d["wind_units"].isNull()) c.wind_units = constrain(d["wind_units"].as<int>(), 0, 3);
+  if (!d["rain_units"].isNull()) c.rain_units = constrain(d["rain_units"].as<int>(), 0, 1);
+  if (!d["elevation_m"].isNull()) c.elevation_m = d["elevation_m"].as<float>();
+  if (!d["stale_minutes"].isNull()) c.stale_minutes = constrain(d["stale_minutes"].as<int>(), 1, 1440);
+  if (!d["guest_access"].isNull()) c.guest_access = d["guest_access"].as<bool>();
+  if (!d["mqtt_enabled"].isNull()) c.mqtt_enabled = d["mqtt_enabled"].as<bool>();
+  if (d["mqtt_host"].is<const char*>()) copyStr(c.mqtt_host, sizeof(c.mqtt_host), d["mqtt_host"]);
+  if (!d["mqtt_port"].isNull()) c.mqtt_port = d["mqtt_port"].as<int>();
+  if (d["mqtt_user"].is<const char*>()) copyStr(c.mqtt_user, sizeof(c.mqtt_user), d["mqtt_user"]);
+  if (d["mqtt_pass"].is<const char*>() && strlen(d["mqtt_pass"].as<const char*>()) > 0)
+    copyStr(c.mqtt_pass, sizeof(c.mqtt_pass), d["mqtt_pass"]);
+  if (d["mqtt_pass_clear"] | false) c.mqtt_pass[0] = 0;
+  if (d["mqtt_client_id"].is<const char*>() && strlen(d["mqtt_client_id"].as<const char*>()) > 0)
+    copyStr(c.mqtt_client_id, sizeof(c.mqtt_client_id), d["mqtt_client_id"]);
+
+  if (d["maps"].is<JsonArrayConst>()) {
+    JsonArrayConst a = d["maps"];
+    for (int i = 0; i < GW_MAX_MQTT_MAPS; i++) {
+      MqttMap& m = c.maps[i];
+      if (i >= (int)a.size()) { m.enabled = 0; m.topic[0] = 0; continue; }
+      JsonObjectConst o = a[i];
+      m.enabled = o["enabled"] | false;
+      copyStr(m.topic, sizeof(m.topic), o["topic"] | "");
+      copyStr(m.json_key, sizeof(m.json_key), o["json_key"] | "");
+      int t = mapTypeFromName(o["type"] | "analog");
+      m.type = t < 0 ? MAP_ANALOG : t;
+      int ch = o["channel"] | (20 + i);
+      if (m.enabled && (ch < 2 || ch > 255)) { err = "MQTT channel must be 2-255"; return false; }
+      if (m.enabled && c.tempest_enabled && ch >= c.tempest_channel && ch <= c.tempest_channel + 4) {
+        err = "MQTT channel " + String(ch) + " overlaps the Tempest channels"; return false;
+      }
+      if (m.enabled && m.topic[0] == 0) { err = "MQTT row " + String(i + 1) + " needs a topic"; return false; }
+      m.channel = ch;
+      m.scale = o["scale"] | 1.0f;
+      m.offset = o["offset"] | 0.0f;
+    }
+  }
+
+  lock();
+  _cfg = c;
+  saveConfig();
+  memset(_mqtt_vals, 0, sizeof(_mqtt_vals));
+  unlock();
+  requestRestart(1500);   // apply by rebooting
+  return true;
+}
+
+/* ------------------------------------------------------------------ Wi-Fi */
+
+void Gateway::startWifi() {
+  WiFi.persistent(false);
+  WiFi.setHostname(_ap_name);
+  if (_cfg.wifi_ssid[0]) {
+    WiFi.mode(WIFI_STA);
+    WiFi.setAutoReconnect(true);
+    WiFi.begin(_cfg.wifi_ssid, _cfg.wifi_pass);
+  } else {
+    WiFi.mode(WIFI_AP);   // nothing configured yet: go straight to set-up mode
+  }
+}
+
+void Gateway::wifiLoop() {
+  bool up = WiFi.status() == WL_CONNECTED;
+  uint32_t now = millis();
+
+  if (up) {
+    _wifi_down_since = 0;
+    if (!udp_started) { udp.begin(TEMPEST_UDP_PORT); udp_started = true; }
+    if (!ntp_started) {
+      configTzTime(_cfg.tz, "pool.ntp.org", "time.nist.gov");
+      ntp_started = true;
+    }
+    if (_ap_started_at == 0) _ap_started_at = now;     // "connected since"
+    if (_ap_active && now - _ap_started_at > AP_LINGER_MS) {   // let set-up AP linger a bit, then drop it
+      WiFi.softAPdisconnect(true);
+      WiFi.mode(WIFI_STA);
+      _ap_active = false;
+    }
+  } else {
+    _ap_started_at = 0;
+    if (_wifi_down_since == 0) _wifi_down_since = now;
+    bool want_ap = _cfg.wifi_ssid[0] == 0 || (now - _wifi_down_since > AP_FALLBACK_MS);
+    if (want_ap && !_ap_active) {
+      WiFi.mode(_cfg.wifi_ssid[0] ? WIFI_AP_STA : WIFI_AP);
+      const char* pw = (_admin_password && strlen(_admin_password) >= 8) ? _admin_password : NULL;
+      WiFi.softAP(_ap_name, pw);
+      _ap_active = true;
+    }
+  }
+
+  // NTP: hand the time to the mesh clock periodically
+  if (ntp_started && (int32_t)(now - next_ntp_push) >= 0) {
+    time_t t = time(nullptr);
+    if (t > 1700000000) {
+      _ntp_time = (uint32_t)t;
+      next_ntp_push = now + NTP_PUSH_INTERVAL_MS;
+    } else {
+      next_ntp_push = now + 5000;
+    }
+  }
+}
+
+/* ------------------------------------------------------------------ Tempest */
+
+void Gateway::udpLoop() {
+  if (!udp_started) return;
+  static char buf[1024];
+  for (int i = 0; i < 4; i++) {    // drain a few packets per pass
+    int n = udp.parsePacket();
+    if (n <= 0) return;
+    int r = udp.read(buf, sizeof(buf) - 1);
+    if (r <= 0) continue;
+    buf[r] = 0;
+    if (_cfg.tempest_enabled) handleTempestPacket(buf, r);
+  }
+}
+
+void Gateway::handleTempestPacket(const char* buf, size_t len) {
+  JsonDocument d;
+  if (deserializeJson(d, buf, len)) return;
+  const char* type = d["type"] | "";
+
+  if (strcmp(type, "obs_st") == 0) {
+    JsonArrayConst obs = d["obs"][0];
+    if (obs.isNull()) return;
+    float v, epoch_f;
+    if (!getObs(obs, 0, epoch_f)) return;
+    uint32_t epoch = (uint32_t)epoch_f;
+
+    lock();
+    TempestData& t = _tempest;
+    copyStr(t.serial, sizeof(t.serial), d["serial_number"] | "");
+    t.obs_epoch = epoch;
+    if (getObs(obs, 1, v))  t.wind_lull_ms = v;
+    if (getObs(obs, 2, v))  t.wind_avg_ms = v;
+    if (getObs(obs, 3, v))  t.wind_gust_ms = v;
+    if (getObs(obs, 4, v))  t.wind_dir_deg = v;
+    if (getObs(obs, 6, v))  t.station_pressure_mb = v;
+    if (getObs(obs, 7, v))  t.temp_c = v;
+    if (getObs(obs, 8, v))  t.humidity = v;
+    if (getObs(obs, 9, v))  t.lux = v;
+    if (getObs(obs, 10, v)) t.uv = v;
+    if (getObs(obs, 11, v)) t.solar_wm2 = v;
+    if (getObs(obs, 16, v)) t.battery_v = v;
+
+    // rain: obs_st only carries the last minute, so keep a running total since local midnight
+    time_t et = epoch;
+    struct tm lt;
+    localtime_r(&et, &lt);
+    int day = (lt.tm_year + 1900) * 1000 + lt.tm_yday;
+    if (t.rain_day != day) { t.rain_today_mm = 0; t.rain_day = day; }
+    if (getObs(obs, 12, v) && v > 0) t.rain_today_mm += v;
+    rtc_rain_mm = t.rain_today_mm; rtc_rain_day = t.rain_day; rtc_rain_magic = RAIN_MAGIC;
+
+    // lightning: per-minute bins over the last hour
+    uint32_t minute = epoch / 60;
+    int bin = minute % 60;
+    if (_strike_bin_minute[bin] != minute) { _strike_bin_minute[bin] = minute; _strike_bins[bin] = 0; }
+    float cnt = 0;
+    if (getObs(obs, 15, cnt) && cnt > 0) {
+      _strike_bins[bin] += (uint16_t)cnt;
+      if (getObs(obs, 14, v) && v > 0) { t.last_strike_km = v; t.last_strike_epoch = epoch; }
+    }
+    uint32_t total = 0;
+    for (int i = 0; i < 60; i++) if (_strike_bin_minute[i] + 60 > minute) total += _strike_bins[i];
+    t.strikes_last_hour = total > 65535 ? 65535 : total;
+
+    t.valid = true;
+    t.last_obs_millis = millis();
+    unlock();
+
+  } else if (strcmp(type, "rapid_wind") == 0) {
+    JsonArrayConst ob = d["ob"];
+    float s, dir;
+    if (getObs(ob, 1, s) && getObs(ob, 2, dir)) {
+      lock();
+      _tempest.rapid_wind_ms = s;
+      _tempest.rapid_wind_dir = dir;
+      unlock();
+    }
+
+  } else if (strcmp(type, "evt_strike") == 0) {
+    JsonArrayConst evt = d["evt"];
+    float ep, km;
+    if (getObs(evt, 0, ep) && getObs(evt, 1, km)) {
+      lock();
+      _tempest.last_strike_km = km;
+      _tempest.last_strike_epoch = (uint32_t)ep;
+      unlock();
+    }
+
+  } else if (strcmp(type, "hub_status") == 0) {
+    lock();
+    _tempest.rssi_hub = d["rssi"] | 0;
+    unlock();
+  }
+}
+
+/* ------------------------------------------------------------------ MQTT */
+
+void Gateway::handleMqttMessage(const char* topic, const uint8_t* payload, unsigned int len) {
+  // copy payload into a terminated buffer
+  static char buf[1024];
+  unsigned int n = len < sizeof(buf) - 1 ? len : sizeof(buf) - 1;
+  memcpy(buf, payload, n);
+  buf[n] = 0;
+
+  JsonDocument d;
+  bool parsed = false, is_json = false;
+
+  for (int i = 0; i < GW_MAX_MQTT_MAPS; i++) {
+    const MqttMap& m = _cfg.maps[i];
+    if (!m.enabled || !topicMatches(m.topic, topic)) continue;
+
+    float v;
+    bool ok;
+    if (m.json_key[0] == 0) {
+      ok = parseScalar(buf, v);
+    } else {
+      if (!parsed) { is_json = !deserializeJson(d, buf, n); parsed = true; }
+      if (!is_json) continue;
+      JsonVariantConst cur = d.as<JsonVariantConst>();
+      char path[48];
+      copyStr(path, sizeof(path), m.json_key);
+      char* save;
+      for (char* tok = strtok_r(path, ".", &save); tok && !cur.isNull(); tok = strtok_r(NULL, ".", &save)) {
+        if (cur.is<JsonArrayConst>() && isdigit((unsigned char)tok[0])) cur = cur[atoi(tok)];
+        else cur = cur[(const char*)tok];
+      }
+      ok = variantToFloat(cur, v);
+    }
+    if (!ok) continue;
+
+    lock();
+    _mqtt_vals[i].value = v * m.scale + m.offset;
+    _mqtt_vals[i].valid = true;
+    _mqtt_vals[i].last_millis = millis();
+    unlock();
+  }
+}
+
+void Gateway::mqttLoop() {
+  if (!_cfg.mqtt_enabled || _cfg.mqtt_host[0] == 0) return;
+  if (WiFi.status() != WL_CONNECTED) return;
+
+  if (mqtt.connected()) { mqtt.loop(); return; }
+
+  uint32_t now = millis();
+  if ((int32_t)(now - _next_mqtt_attempt) < 0) return;
+  _next_mqtt_attempt = now + MQTT_RETRY_MS;
+
+  static bool configured = false;
+  if (!configured) {
+    mqtt.setServer(_cfg.mqtt_host, _cfg.mqtt_port);
+    mqtt.setBufferSize(1024);
+    mqtt.setSocketTimeout(5);
+    mqtt.setKeepAlive(30);
+    mqtt.setCallback([this](char* topic, uint8_t* payload, unsigned int len) {
+      handleMqttMessage(topic, payload, len);
+    });
+    configured = true;
+  }
+  bool ok = _cfg.mqtt_user[0]
+    ? mqtt.connect(_cfg.mqtt_client_id, _cfg.mqtt_user, _cfg.mqtt_pass)
+    : mqtt.connect(_cfg.mqtt_client_id);
+  if (ok) {
+    for (int i = 0; i < GW_MAX_MQTT_MAPS; i++) {
+      if (_cfg.maps[i].enabled && _cfg.maps[i].topic[0]) mqtt.subscribe(_cfg.maps[i].topic);
+    }
+  }
+}
+
+/* ------------------------------------------------------------------ task */
+
+void Gateway::taskLoop() {
+  wifiLoop();
+  udpLoop();
+  mqttLoop();
+  if (_restart_at && (int32_t)(millis() - _restart_at) >= 0) ESP.restart();
+}
+
+/* ------------------------------------------------------------------ status */
+
+String Gateway::statusJson() {
+  JsonDocument d;
+  d["node"] = _node_name;
+  d["uptime_s"] = millis() / 1000;
+  d["heap"] = ESP.getFreeHeap();
+  JsonObject w = d["wifi"].to<JsonObject>();
+  w["connected"] = WiFi.status() == WL_CONNECTED;
+  w["ssid"] = _cfg.wifi_ssid;
+  w["ip"] = WiFi.localIP().toString();
+  w["rssi"] = WiFi.RSSI();
+  w["ap"] = _ap_active ? _ap_name : "";
+  time_t now = time(nullptr);
+  d["time"] = now > 1700000000 ? (uint32_t)now : 0;
+
+  lock();
+  TempestData t = _tempest;
+  bool t_fresh = t.valid && fresh(t.last_obs_millis);
+  d["wind_units"] = windUnitName();
+  d["rain_units"] = rainUnitName();
+  JsonObject tj = d["tempest"].to<JsonObject>();
+  tj["enabled"] = (bool)_cfg.tempest_enabled;
+  tj["channel"] = _cfg.tempest_channel;
+  tj["fresh"] = t_fresh;
+  if (t.valid) {
+    tj["serial"] = t.serial;
+    tj["age_s"] = (millis() - t.last_obs_millis) / 1000;
+    tj["temp_c"] = t.temp_c;
+    tj["humidity"] = t.humidity;
+    tj["pressure_hpa"] = seaLevelPressure(t.station_pressure_mb, t.temp_c);
+    tj["station_pressure_hpa"] = t.station_pressure_mb;
+    tj["wind_avg"] = windToUnits(t.wind_avg_ms);
+    tj["wind_gust"] = windToUnits(t.wind_gust_ms);
+    tj["wind_lull"] = windToUnits(t.wind_lull_ms);
+    tj["wind_dir"] = t.wind_dir_deg;
+    tj["wind_now"] = windToUnits(t.rapid_wind_ms);
+    tj["wind_now_dir"] = t.rapid_wind_dir;
+    tj["rain_today"] = rainToUnits(t.rain_today_mm);
+    tj["uv"] = t.uv;
+    tj["lux"] = t.lux;
+    tj["solar_wm2"] = t.solar_wm2;
+    tj["battery_v"] = t.battery_v;
+    tj["strikes_hour"] = t.strikes_last_hour;
+    tj["last_strike_km"] = t.last_strike_km;
+    tj["last_strike_epoch"] = t.last_strike_epoch;
+  }
+  JsonObject mj = d["mqtt"].to<JsonObject>();
+  mj["enabled"] = (bool)_cfg.mqtt_enabled;
+  mj["connected"] = mqtt.connected();
+  mj["host"] = _cfg.mqtt_host;
+  JsonArray va = mj["values"].to<JsonArray>();
+  for (int i = 0; i < GW_MAX_MQTT_MAPS; i++) {
+    const MqttMap& m = _cfg.maps[i];
+    if (!m.enabled) continue;
+    JsonObject o = va.add<JsonObject>();
+    o["topic"] = m.topic;
+    o["key"] = m.json_key;
+    o["type"] = mapTypeNames[m.type < MAP_TYPE_COUNT ? m.type : MAP_ANALOG];
+    o["channel"] = m.channel;
+    if (_mqtt_vals[i].valid) {
+      o["value"] = _mqtt_vals[i].value;
+      o["age_s"] = (millis() - _mqtt_vals[i].last_millis) / 1000;
+      o["fresh"] = fresh(_mqtt_vals[i].last_millis);
+    }
+  }
+  unlock();
+
+  String out;
+  serializeJson(d, out);
+  return out;
+}
+
+/* ------------------------------------------------------------------ CLI */
+
+static const char* compass(float deg) {
+  static const char* pts[] = {"N","NNE","NE","ENE","E","ESE","SE","SSE","S","SSW","SW","WSW","W","WNW","NW","NNW"};
+  int i = (int)((deg + 11.25f) / 22.5f) & 15;
+  return pts[i];
+}
+
+bool Gateway::handleCommand(char* cmd, char* reply) {
+  if (strcmp(cmd, "wx") == 0) {
+    TempestData t;
+    if (!getTempest(t)) { strcpy(reply, "No recent Tempest data"); return true; }
+    snprintf(reply, 160, "%.1fF %.0f%% %.1fhPa wind %.0f G%.0f%s %s rain %.2f%s UV%.1f",
+      t.temp_c * 9.0f / 5.0f + 32.0f, t.humidity, seaLevelPressure(t.station_pressure_mb, t.temp_c),
+      windToUnits(t.wind_avg_ms), windToUnits(t.wind_gust_ms), windUnitName(), compass(t.wind_dir_deg),
+      rainToUnits(t.rain_today_mm), rainUnitName(), t.uv);
+    return true;
+  }
+  if (strcmp(cmd, "wifi") == 0 || strcmp(cmd, "wifi status") == 0) {
+    if (WiFi.status() == WL_CONNECTED) {
+      snprintf(reply, 160, "Wi-Fi %s %s %ddBm%s", _cfg.wifi_ssid, WiFi.localIP().toString().c_str(), WiFi.RSSI(),
+               _ap_active ? " (setup AP on)" : "");
+    } else if (_ap_active) {
+      snprintf(reply, 160, "Not connected. Setup AP %s at %s", _ap_name, WiFi.softAPIP().toString().c_str());
+    } else {
+      snprintf(reply, 160, "Not connected (ssid '%s')", _cfg.wifi_ssid);
+    }
+    return true;
+  }
+  if (strncmp(cmd, "wifi ssid ", 10) == 0) {
+    lock(); copyStr(_cfg.wifi_ssid, sizeof(_cfg.wifi_ssid), &cmd[10]); saveConfig(); unlock();
+    strcpy(reply, "OK - 'wifi apply' to reconnect");
+    return true;
+  }
+  if (strncmp(cmd, "wifi pass ", 10) == 0) {
+    lock(); copyStr(_cfg.wifi_pass, sizeof(_cfg.wifi_pass), &cmd[10]); saveConfig(); unlock();
+    strcpy(reply, "OK - 'wifi apply' to reconnect");
+    return true;
+  }
+  if (strcmp(cmd, "wifi apply") == 0) {
+    requestRestart(2000);
+    strcpy(reply, "OK - rebooting to apply Wi-Fi");
+    return true;
+  }
+  if (strcmp(cmd, "start ota") == 0) {   // the stock OTA would clash with our web server
+    if (WiFi.status() == WL_CONNECTED)
+      snprintf(reply, 160, "OTA: http://%s/update", WiFi.localIP().toString().c_str());
+    else
+      snprintf(reply, 160, "OTA: join %s, then http://%s/update", _ap_name, WiFi.softAPIP().toString().c_str());
+    return true;
+  }
+  return false;
+}
+
+/* ------------------------------------------------------------------ web */
+
+static bool checkAuth(AsyncWebServerRequest* req) {
+  const char* pw = gateway.adminPassword();
+  if (!pw || !pw[0]) return true;
+  if (req->authenticate("admin", pw)) return true;
+  req->requestAuthentication();
+  return false;
+}
+
+void Gateway::startWeb() {
+  web = new AsyncWebServer(80);
+
+  web->on("/", HTTP_GET, [](AsyncWebServerRequest* req) {
+    if (!checkAuth(req)) return;
+    req->send(200, "text/html", WEB_PAGE_HTML);
+  });
+  web->on("/api/status", HTTP_GET, [](AsyncWebServerRequest* req) {
+    if (!checkAuth(req)) return;
+    req->send(200, "application/json", gateway.statusJson());
+  });
+  web->on("/api/config", HTTP_GET, [](AsyncWebServerRequest* req) {
+    if (!checkAuth(req)) return;
+    req->send(200, "application/json", gateway.configJson());
+  });
+  web->on("/api/config", HTTP_POST,
+    [](AsyncWebServerRequest* req) {
+      if (!checkAuth(req)) return;
+      if (!req->_tempObject) { req->send(400, "application/json", "{\"ok\":false,\"error\":\"empty body\"}"); return; }
+      String err;
+      const char* body = (const char*)req->_tempObject;
+      if (gateway.applyConfigJson(body, strlen(body), err)) {
+        req->send(200, "application/json", "{\"ok\":true}");
+      } else {
+        JsonDocument r;
+        r["ok"] = false;
+        r["error"] = err;
+        String s; serializeJson(r, s);
+        req->send(400, "application/json", s);
+      }
+    },
+    nullptr,
+    [](AsyncWebServerRequest* req, uint8_t* data, size_t len, size_t index, size_t total) {
+      if (total > 8192) return;
+      if (index == 0) {
+        req->_tempObject = malloc(total + 1);   // freed by the request destructor
+        if (!req->_tempObject) return;
+        ((char*)req->_tempObject)[total] = 0;
+      }
+      if (req->_tempObject) memcpy((char*)req->_tempObject + index, data, len);
+    });
+  web->on("/api/restart", HTTP_POST, [](AsyncWebServerRequest* req) {
+    if (!checkAuth(req)) return;
+    req->send(200, "application/json", "{\"ok\":true}");
+    gateway.requestRestart(1000);
+  });
+
+  AsyncElegantOTA.setID(_node_name);
+  AsyncElegantOTA.begin(web, "admin", _admin_password ? _admin_password : "");
+
+  web->onNotFound([](AsyncWebServerRequest* req) { req->send(404, "text/plain", "Not found"); });
+  web->begin();
+}

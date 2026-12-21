@@ -1,0 +1,66 @@
+# Tempest + MQTT sensor gateway (Heltec V3)
+
+A MeshCore **sensor** node that also joins your Wi-Fi, listens for your WeatherFlow
+Tempest's UDP broadcasts and subscribes to MQTT topics, caching the latest values.
+When someone on the mesh requests telemetry, those values go into the normal
+Cayenne LPP reply next to the battery reading.
+
+Build target: `pio run -e Heltec_v3_tempest_gateway -t upload`
+
+## First boot
+
+1. With no Wi-Fi configured, the node starts a set-up access point
+   `Tempest-GW-XXXX`. Its password is the node's admin password
+   (default `password`) if that is 8+ characters, otherwise it's open.
+2. Browse to `http://192.168.4.1`, log in as `admin` / admin password, enter your
+   Wi-Fi, then **Save & reboot**.
+3. Once on your network, open `http://<node ip>/`. The serial or mesh CLI command
+   `wifi` prints the IP.
+
+If Wi-Fi drops for 30 s the set-up AP comes back. It turns off again 2 min after
+Wi-Fi reconnects.
+
+Wi-Fi can also be set from the CLI (serial or remote admin):
+`wifi ssid MyNet`, `wifi pass secret`, `wifi apply`.
+
+## Telemetry layout (Cayenne LPP)
+
+Channel 1 is the node itself (battery, MCU temp), as in stock firmware.
+Tempest uses 5 channels from a base you choose (default **10**):
+
+| Ch | Values |
+|----|--------|
+| T   | temperature °C, humidity, pressure hPa (sea level if elevation set), wind direction, Tempest battery V, wind average (analog, your units) |
+| T+1 | wind gust (analog) |
+| T+2 | rain since local midnight (analog, in or mm) |
+| T+3 | UV index (analog), illuminance lux (generic) |
+| T+4 | lightning strikes in last hour (generic), last strike km (analog, only if strikes > 0) |
+
+Wind and rain go out as LPP "analog input" because Cayenne has no wind or rain
+types. Analog values have 0.01 resolution and a ±327 range.
+
+MQTT: up to 8 topic mappings, each with its own channel (default 20–27) and LPP
+type. Types: temperature, humidity, pressure, voltage, current, power, energy,
+percentage, luminosity, analog, generic, distance, direction, concentration, switch.
+Each value is `raw × scale + offset`. A payload can be a bare number (or
+ON/OFF/true/false/open/closed), or JSON with a dotted key path such as
+`sensor.temp` or `values.0`. Topic filters can use `+` and `#`.
+
+Readings older than the "stale" limit (default 10 min) are left out of
+telemetry.
+
+## Other bits
+
+* Wi-Fi, UDP, MQTT and NTP all run in a FreeRTOS task on core 0, so the mesh
+  loop never waits on the network.
+* Once NTP syncs, the mesh clock is set from it (only ever moved forward).
+* Min/max/avg history (24 h at 5-min steps) covers battery, Tempest temperature
+  and wind gust.
+* `wx` returns a one-line weather summary over the CLI.
+* Firmware update: `http://<node ip>/update` (admin login). `start ota` replies
+  with that link instead of starting the stock OTA AP.
+* "Guests get weather/MQTT values" (on by default) sends the weather to guest
+  logins as well. Turn it off to restrict it to clients with the environment
+  permission.
+* Rain today survives soft reboots (saving config, OTA) but resets on power loss,
+  because the Tempest's UDP feed only carries per-minute rain.

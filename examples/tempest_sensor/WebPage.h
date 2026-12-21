@@ -160,7 +160,7 @@ footer{font-size:12px;color:var(--mute);text-align:center;margin:8px 0 24px}a{co
 <p class="note">Publishes to <code>meshcore/{IATA}/{PUBLIC_KEY}/packets</code> and <code>…/status</code> (same as meshcoretomqtt), so LetsMesh, MeshMapper and tools like CoreScope read it. Each secure (TLS/WSS) host needs ~40 KB of RAM; if one can't fit it shows a low-memory error.</p>
 </section>
 </form>
-<footer>Firmware update: <a href="/update">/update</a> · login <code>admin</code> / node admin password</footer>
+<footer><span id="ver">Tempest gateway</span> · Firmware update: <a href="/update">/update</a> · login <code>admin</code> / node admin password</footer>
 </main>
 <script>
 const $=s=>document.querySelector(s),f=$('#f');let types=[],cfg=null;
@@ -173,6 +173,7 @@ function tile(k,v,u,c){return `<div class="tile"><div class="k">${k}</div><div c
 async function status(){
  try{const r=await fetch('/api/status');const s=await r.json();
  $('#node').textContent=s.node||'Tempest gateway';
+ if(s.version)$('#ver').textContent=`Tempest gateway v${s.version} (MeshCore ${s.meshcore_version||''})`;
  const w=s.wifi;pill($('#wifi'),w.connected?`Wi-Fi ${w.ssid} · ${w.ip} · ${w.rssi} dBm`:(w.ap?`Set-up AP ${w.ap}`:'Wi-Fi down'),w.connected);
  const t=s.tempest;pill($('#tp'),!t.enabled?'Tempest off':t.fresh?`Tempest ${t.serial||''}`:'Tempest: no data',t.enabled?t.fresh:null);
  pill($('#clk'),s.time?`${s.local_time||new Date(s.time*1000).toLocaleString()}`:`Clock not set (NTP ${s.ntp||'?'})`,s.time?true:false);

@@ -11,6 +11,9 @@
 #include <Arduino.h>
 #include <CayenneLPP.h>
 
+// Tempest gateway's own version (MeshCore's is FIRMWARE_VERSION). Bump for every release.
+#define GATEWAY_VERSION    "1.0.0"
+
 #define GW_MAX_MQTT_MAPS   8
 #define GW_CLI_SLOTS       12   // queued CLI commands from the web page
 

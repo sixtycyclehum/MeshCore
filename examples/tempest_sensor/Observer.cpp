@@ -21,7 +21,7 @@
 // The ESP-IDF x509 bundle (CONFIG_MBEDTLS_CERTIFICATE_BUNDLE=y in Arduino-ESP32 2.0.x)
 extern "C" esp_err_t esp_crt_bundle_attach(void* conf);
 
-#define OBS_CLIENT_VERSION   "tempest-gateway/1.0"
+#define OBS_CLIENT_VERSION   "tempest-gateway/" GATEWAY_VERSION
 #define TOKEN_TTL_SECS       3600
 #define TOKEN_SIZE           640
 #define RETRY_MIN_MS         5000UL

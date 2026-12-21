@@ -13,6 +13,7 @@
 #include <freertos/semphr.h>
 #include <helpers/SensorManager.h>   // TELEM_PERM_*, TELEM_CHANNEL_SELF
 #include <helpers/CommonCLI.h>       // NodePrefs
+#include "SensorMesh.h"               // FIRMWARE_VERSION, FIRMWARE_BUILD_DATE
 
 #include "WebPage.h"
 #include "Observer.h"
@@ -740,6 +741,8 @@ void Gateway::taskLoop() {
 String Gateway::statusJson() {
   JsonDocument d;
   d["node"] = nodeName();
+  d["version"] = GATEWAY_VERSION;
+  d["meshcore_version"] = FIRMWARE_VERSION;
   d["location"] = locationName();
   d["uptime_s"] = millis() / 1000;
   d["heap"] = ESP.getFreeHeap();
@@ -919,6 +922,10 @@ int Gateway::weatherPages(OledPage* pg, int max) {
 }
 
 bool Gateway::handleCommand(char* cmd, char* reply) {
+  if (strcmp(cmd, "ver") == 0) {   // answer before MeshCore's own 'ver' so both versions show
+    snprintf(reply, 160, "Tempest GW v%s (MeshCore %s, %s)", GATEWAY_VERSION, FIRMWARE_VERSION, FIRMWARE_BUILD_DATE);
+    return true;
+  }
   if (strcmp(cmd, "wx") == 0) {
     weatherText(reply, 160);
     return true;

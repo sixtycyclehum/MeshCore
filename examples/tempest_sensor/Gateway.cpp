@@ -1126,7 +1126,9 @@ void Gateway::startWeb() {
 
   web->on("/", HTTP_GET, [](AsyncWebServerRequest* req) {
     if (!checkAuth(req)) return;
-    req->send(200, "text/html", WEB_PAGE_HTML);
+    // stream straight from flash: send(const char*) would copy the whole ~30 KB page into
+    // one RAM block, which fails once TLS sessions have fragmented the heap
+    req->send(200, "text/html", (const uint8_t*)WEB_PAGE_HTML, sizeof(WEB_PAGE_HTML) - 1);
   });
   web->on("/api/status", HTTP_GET, [](AsyncWebServerRequest* req) {
     if (!checkAuth(req)) return;

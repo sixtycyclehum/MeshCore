@@ -67,7 +67,12 @@ report every received LoRa packet to up to **8 MQTT hosts** at once:
 * **Memory:** each secure (TLS/WSS) host needs ~40 KB of RAM and the V3 has no
   extra memory chip, so plan on about three secure hosts plus any number of
   plain-TCP ones. The page shows free memory.
-* `observer` on the CLI prints a one-line summary.
+* `observer` on the CLI prints a one-line summary; `observer off` / `observer on`
+  switch it (and reboot) from the serial console if the web page is unreachable.
+* A secure host only connects if at least ~90 KB of RAM is free (40 KB in one piece),
+  so the web page and mesh always keep room; otherwise it shows "Waiting: low memory".
+* **Rescue:** press **PRG** while the MeshCore logo shows at boot to start with the
+  observer paused for that boot (the screen says OBSERVER PAUSED).
 
 ## Telemetry layout (Cayenne LPP)
 

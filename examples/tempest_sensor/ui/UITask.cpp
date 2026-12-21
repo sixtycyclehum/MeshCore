@@ -4,6 +4,7 @@
 #include <Wire.h>
 #include <helpers/CommonCLI.h>
 #include "../Gateway.h"
+#include "../Observer.h"
 
 #ifndef USER_BTN_PRESSED
 #define USER_BTN_PRESSED LOW
@@ -88,7 +89,8 @@ void UITask::renderInfo() {
   snprintf(tmp, sizeof(tmp), "%.3f SF%d BW%g", _node_prefs->freq, _node_prefs->sf, _node_prefs->bw);
   _display->print(tmp);
   _display->setCursor(0, 48);
-  snprintf(tmp, sizeof(tmp), "CR%d  TX %ddBm", _node_prefs->cr, _node_prefs->tx_power_dbm);
+  if (observer.paused()) snprintf(tmp, sizeof(tmp), "OBSERVER PAUSED");
+  else snprintf(tmp, sizeof(tmp), "CR%d  TX %ddBm", _node_prefs->cr, _node_prefs->tx_power_dbm);
   _display->print(tmp);
 }
 
@@ -140,7 +142,7 @@ long UITask::renderCurrScreen() {
     _display->setTextSize(1);
     _display->drawTextCentered(_display->width() / 2, 22, "Tempest gateway");
     _display->drawTextCentered(_display->width() / 2, 35, _version_info);
-    _display->drawTextCentered(_display->width() / 2, 48, _role_label);
+    _display->drawTextCentered(_display->width() / 2, 48, observer.enabled() ? "PRG = pause observer" : _role_label);
   } else if (_phase == PH_INFO) {
     renderInfo();
   } else {
@@ -156,6 +158,7 @@ void UITask::loop() {
 #if defined(PIN_USER_BTN) && defined(DISPLAY_CLASS)
   int ev = user_btn.check();
   if (ev == BUTTON_EVENT_CLICK) {
+    if (_phase == PH_BOOT && observer.enabled()) observer.pauseThisBoot();   // rescue: skip observer this boot
     startCycle();                       // single press: start over at the info page
   } else if (ev == BUTTON_EVENT_LONG_PRESS) {
     _display->turnOn();

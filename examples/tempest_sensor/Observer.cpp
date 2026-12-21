@@ -27,6 +27,11 @@ extern "C" esp_err_t esp_crt_bundle_attach(void* conf);
 #define RETRY_MIN_MS         5000UL
 #define RETRY_MAX_MS         300000UL
 #define OUTBOX_LIMIT         16384      // skip publishing to a host that has this much queued
+// Keep a reserve so the web page, Wi-Fi and the mesh always have room. A secure (TLS/WSS)
+// session needs ~40 KB, mostly two 16 KB buffers, so it must find big blocks too.
+#define SECURE_MIN_FREE      (90 * 1024)
+#define SECURE_MIN_BLOCK     (40 * 1024)
+#define PLAIN_MIN_FREE       (40 * 1024)
 #define DEF_TOPIC_STATUS     "meshcore/{IATA}/{PUBLIC_KEY}/status"
 #define DEF_TOPIC_PACKETS    "meshcore/{IATA}/{PUBLIC_KEY}/packets"
 
@@ -476,9 +481,10 @@ void Observer::loop() {
     ObsSlot& s = _s[i];
     Runtime& r = _rt[i];
 
-    if (!_g.enabled || !s.enabled) {
+    if (!_g.enabled || !s.enabled || _paused) {
       if (r.client) stopSlot(i);
       r.state = ST_OFF;
+      if (_paused && _g.enabled && s.enabled) { r.state = ST_WAITING; copyStr(r.err, sizeof(r.err), "Paused (PRG at boot)"); }
       continue;
     }
 
@@ -507,6 +513,17 @@ void Observer::loop() {
       copyStr(r.err, sizeof(r.err), "Waiting for clock (NTP)");
       r.next_attempt_ms = now + 2000;
       continue;
+    }
+    {
+      size_t free_now = heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+      size_t block = heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+      bool secure = isSecure(s.transport);
+      if (free_now < (secure ? SECURE_MIN_FREE : PLAIN_MIN_FREE) || (secure && block < SECURE_MIN_BLOCK)) {
+        r.state = ST_WAITING;
+        snprintf(r.err, sizeof(r.err), "Waiting: low memory (%u KB free)", (unsigned)(free_now / 1024));
+        r.next_attempt_ms = now + 30000;
+        continue;
+      }
     }
     startSlot(i);
   }
@@ -666,7 +683,15 @@ String Observer::statusJson() {
 }
 
 bool Observer::handleCommand(const char* cmd, char* reply) {
+  if (strcmp(cmd, "observer off") == 0 || strcmp(cmd, "observer on") == 0) {
+    _g.enabled = cmd[10] == 'n';
+    saveConfig();
+    gateway.requestRestart(2000);
+    snprintf(reply, 160, "Observer %s - rebooting", _g.enabled ? "on" : "off");
+    return true;
+  }
   if (strcmp(cmd, "observer") != 0) return false;
+  if (_paused) { strcpy(reply, "Observer paused this boot (PRG at boot). 'observer off' to turn it off."); return true; }
   if (!_g.enabled) { strcpy(reply, "Observer off (turn on in web page)"); return true; }
   int on = 0, up = 0, n = 0;
   n = snprintf(reply, 160, "Observer %s:", _g.iata);

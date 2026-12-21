@@ -66,6 +66,8 @@ public:
   bool   applyConfigJson(const char* body, size_t len, String& err);
   bool   handleCommand(const char* cmd, char* reply);
   bool   enabled() const { return _g.enabled; }
+  void   pauseThisBoot() { _paused = true; }      // PRG during the boot logo: don't connect this boot
+  bool   paused() const { return _paused; }
 
   // used by the esp-mqtt event callback
   void onEvent(int slot, int32_t event_id, void* event_data);
@@ -113,6 +115,7 @@ private:
   uint32_t  _rx_count;
   uint32_t  _next_status_ms;
   uint32_t  _abandoned;
+  volatile bool _paused = false;
 };
 
 extern Observer observer;

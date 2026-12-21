@@ -33,6 +33,10 @@ button.ghost{background:transparent;color:var(--acc)}
 #msg{font-size:14px}.err{color:var(--bad)}.okm{color:var(--ok)}
 .note{font-size:12px;color:var(--mute);margin:8px 0 0}
 td input,td select{min-width:70px}td.n{width:28px;color:var(--mute)}
+#con{background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:8px 10px;height:220px;overflow-y:auto;font:13px/1.45 ui-monospace,Menlo,Consolas,monospace;white-space:pre-wrap;word-break:break-word}
+#con .c{color:var(--acc)}#con .r{color:var(--ink)}#con .h{color:var(--mute)}
+.crow{display:flex;gap:8px;margin-top:8px}.crow input{font-family:ui-monospace,Menlo,Consolas,monospace}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}.chips button{padding:3px 9px;font-size:13px}
 footer{font-size:12px;color:var(--mute);text-align:center;margin:8px 0 24px}a{color:var(--acc)}
 </style></head><body><main>
 <header><h1 id="node">Tempest gateway</h1><span id="wifi" class="pill">Wi-Fi</span><span id="tp" class="pill">Tempest</span><span id="mq" class="pill">MQTT</span></header>
@@ -41,6 +45,32 @@ footer{font-size:12px;color:var(--mute);text-align:center;margin:8px 0 24px}a{co
 <p class="note" id="wxnote"></p></section>
 
 <section><h2>MQTT values</h2><div class="scroll"><table><thead><tr><th>Topic</th><th>Key</th><th>Type</th><th>Ch</th><th>Value</th><th>Age</th></tr></thead><tbody id="mqv"></tbody></table></div></section>
+
+<form id="mf">
+<section><h2>Mesh node</h2><div class="form">
+<div><label>Node name</label><input name="name" maxlength="31"></div>
+<div><label>Frequency, MHz</label><input name="freq" type="number" step="0.001"></div>
+<div><label>Bandwidth, kHz</label><select name="bw"><option>62.5</option><option>125</option><option>250</option><option>500</option></select></div>
+<div><label>Spreading factor</label><select name="sf"><option>7</option><option>8</option><option>9</option><option>10</option><option>11</option><option>12</option></select></div>
+<div><label>Coding rate (4/x)</label><select name="cr"><option>5</option><option>6</option><option>7</option><option>8</option></select></div>
+<div><label>TX power, dBm</label><input name="tx" type="number" min="-9" max="22"></div>
+<div><label>Latitude</label><input name="lat" type="number" step="0.000001"></div>
+<div><label>Longitude</label><input name="lon" type="number" step="0.000001"></div>
+<div><label>Local advert every (min, 0 = off)</label><input name="advert_interval" type="number" min="0" max="240"></div>
+<div><label>Flood advert every (hours, 0 = off)</label><input name="flood_advert_interval" type="number" min="0" max="168"></div>
+<div><label>Guest password (blank = none)</label><input name="guest_password" maxlength="15"></div>
+<div><label>New admin password</label><input name="admin_password" type="password" maxlength="15" placeholder="leave blank to keep"></div>
+</div>
+<div class="bar"><button type="submit">Apply mesh settings</button><button type="button" class="ghost" id="adv">Send advert</button><span id="mmsg"></span></div>
+<p class="note">Radio changes take effect after a reboot. A new admin password also changes the web login and the set-up hotspot password.</p></section>
+</form>
+
+<section><h2>Console</h2>
+<div id="con"><span class="h">Any MeshCore command works here, same as the serial monitor. Try: ver, get radio, neighbors, clock, wx, wifi</span>
+</div>
+<form id="cf" class="crow"><input id="ci" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="command"><button type="submit">Run</button></form>
+<div class="chips"><button type="button" class="ghost" data-c="ver">ver</button><button type="button" class="ghost" data-c="get radio">get radio</button><button type="button" class="ghost" data-c="get tx">get tx</button><button type="button" class="ghost" data-c="clock">clock</button><button type="button" class="ghost" data-c="advert">advert</button><button type="button" class="ghost" data-c="wx">wx</button><button type="button" class="ghost" data-c="stats-radio">stats-radio</button><button type="button" class="ghost" data-c="reboot">reboot</button></div>
+</section>
 
 <form id="f">
 <section><h2>Wi-Fi</h2><div class="form">
@@ -98,7 +128,9 @@ async function status(){
   tile('Wind now',fmt(t.wind_now,1),wu,comp(t.wind_now_dir||0))+tile('Rain today',fmt(t.rain_today,ru=='in'?2:1),ru)+
   tile('UV',fmt(t.uv,1),'')+tile('Light',Math.round(t.lux||0).toLocaleString(),'lux',fmt(t.solar_wm2,0)+' W/m²')+
   tile('Lightning',t.strikes_hour,'/hr',t.strikes_hour?fmt(t.last_strike_km,0)+' km last':'')+tile('Tempest batt',fmt(t.battery_v,2),'V');
-  $('#wxnote').textContent=`Last report ${age(t.age_s)} ago · LPP channels ${t.channel}–${t.channel+4}`;}
+  }
+ $('#wxnote').textContent=(t.temp_c!=null?`Last report ${age(t.age_s)} ago · LPP channels ${t.channel}–${t.channel+4} · `:'')+
+  (t.udp_packets?`${t.udp_packets} UDP packets heard, last "${t.udp_last_type}" from ${t.udp_last_from}`:'No Tempest UDP packets heard yet (port 50222). The hub must be on the same network/VLAN.');
  $('#mqv').innerHTML=(m.values||[]).map(v=>`<tr><td>${esc(v.topic)}</td><td>${esc(v.key)}</td><td>${v.type}</td><td>${v.channel}</td><td>${v.value==null?'–':fmt(v.value,2)}</td><td class="${v.fresh===false?'err':''}">${age(v.age_s)}</td></tr>`).join('')||'<tr><td colspan="6" class="c">No mappings enabled</td></tr>';
  }catch(e){pill($('#wifi'),'Offline?',false)}
 }
@@ -126,5 +158,39 @@ f.addEventListener('submit',async e=>{e.preventDefault();const b={};
   if(j.ok){m.className='okm';m.textContent='Saved. Rebooting — reload in ~15 s.'}else{m.className='err';m.textContent=j.error||'Save failed'}}
  catch(e){m.className='err';m.textContent='Save failed'}});
 $('#rb').onclick=async()=>{await fetch('/api/restart',{method:'POST'});$('#msg').textContent='Rebooting…'};
-load();status();setInterval(status,5000);
+const con=$('#con');
+function conAdd(cls,txt){const d=document.createElement('div');d.className=cls;d.textContent=txt;con.appendChild(d);con.scrollTop=con.scrollHeight}
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+async function runCli(cmd){
+ const r=await fetch('/api/cli',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({cmd})});const j=await r.json();
+ if(!j.ok)return '! '+(j.error||'error');
+ for(let i=0;i<40;i++){await sleep(150);const q=await (await fetch('/api/cli?id='+j.id)).json();if(q.done)return q.reply}
+ return '(no reply yet - the node may be rebooting)';
+}
+const hist=[];let hi=0;
+$('#cf').addEventListener('submit',async e=>{e.preventDefault();const c=$('#ci').value.trim();if(!c)return;
+ hist.push(c);hi=hist.length;$('#ci').value='';conAdd('c','> '+c);conAdd('r',await runCli(c));});
+$('#ci').addEventListener('keydown',e=>{if(e.key=='ArrowUp'&&hi>0){$('#ci').value=hist[--hi];e.preventDefault()}
+ else if(e.key=='ArrowDown'){hi=Math.min(hist.length,hi+1);$('#ci').value=hist[hi]||'';e.preventDefault()}});
+document.querySelectorAll('[data-c]').forEach(b=>b.onclick=async()=>{const c=b.dataset.c;
+ if(c=='reboot'&&!confirm('Reboot the node?'))return;conAdd('c','> '+c);conAdd('r',await runCli(c))});
+const mf=$('#mf');
+async function loadMesh(){const m=await (await fetch('/api/mesh')).json();
+ for(const el of mf.elements){if(!el.name||!(el.name in m))continue;
+  if(el.tagName=='SELECT'){const v=String(+m[el.name]);for(const o of el.options)if(+o.text==+v)el.value=o.value}
+  else el.value=el.name=='freq'?Number(m.freq).toFixed(3):m[el.name];}
+ mf.admin_password.value='';}
+mf.addEventListener('submit',async e=>{e.preventDefault();const b={};
+ for(const el of mf.elements){if(!el.name)continue;b[el.name]=(el.type=='number'||el.tagName=='SELECT')?Number(el.value):el.value}
+ const m=$('#mmsg');m.className='';m.textContent='Applying…';
+ const r=await fetch('/api/mesh',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)});const j=await r.json();
+ if(!j.ok){m.className='err';m.textContent=j.error||'Failed';return}
+ if(!j.ids.length){m.textContent='Nothing changed.';return}
+ let bad=false;
+ for(const id of j.ids){let q;for(let i=0;i<40;i++){await sleep(150);q=await (await fetch('/api/cli?id='+id)).json();if(q.done)break}
+  conAdd('r',q.reply);if(/err/i.test(q.reply))bad=true}
+ m.className=bad?'err':'okm';m.textContent=bad?'Some settings were rejected - see the console.':(j.reboot_needed?'Saved. Reboot to apply the radio change.':'Saved.');
+ loadMesh();status();});
+$('#adv').onclick=async()=>{conAdd('c','> advert');conAdd('r',await runCli('advert'))};
+load();loadMesh();status();setInterval(status,5000);
 </script></body></html>)HTML";

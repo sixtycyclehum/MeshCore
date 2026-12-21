@@ -7,6 +7,9 @@ Cayenne LPP reply next to the battery reading.
 
 Build target: `pio run -e Heltec_v3_tempest_gateway -t upload`
 
+Serial monitor: run `pio device monitor -b 115200` from **outside** the MeshCore
+folder. Inside it, PlatformIO trips over the repo's `native` test environment.
+
 ## First boot
 
 1. With no Wi-Fi configured, the node starts a set-up access point
@@ -14,14 +17,31 @@ Build target: `pio run -e Heltec_v3_tempest_gateway -t upload`
    (default `password`) if that is 8+ characters, otherwise it's open.
 2. Browse to `http://192.168.4.1`, log in as `admin` / admin password, enter your
    Wi-Fi, then **Save & reboot**.
-3. Once on your network, open `http://<node ip>/`. The serial or mesh CLI command
-   `wifi` prints the IP.
+3. Once on your network, open `http://<node ip>/`. The IP is shown on the
+   screen, and `wifi` on the CLI prints it too.
 
 If Wi-Fi drops for 30 s the set-up AP comes back. It turns off again 2 min after
 Wi-Fi reconnects.
 
 Wi-Fi can also be set from the CLI (serial or remote admin):
 `wifi ssid MyNet`, `wifi pass secret`, `wifi apply`.
+
+## Web page
+
+* **Mesh node:** name, radio (freq/BW/SF/CR), TX power, location, advert
+  intervals, guest and admin passwords, and a **Send advert** button. These go
+  through MeshCore's own CLI, so the same checks apply. Radio changes need a reboot.
+* **Console:** run any MeshCore CLI command, the same as on serial, with
+  up/down-arrow history and quick buttons.
+* **Wi-Fi / Tempest / MQTT:** gateway settings. Saving these reboots the node.
+* The Tempest panel shows how many UDP packets have been heard and where from,
+  so you can tell "no packets" apart from "packets but no obs_st".
+
+## Screen
+
+The OLED shows the node name, Wi-Fi network (or set-up hotspot name), IP address,
+radio settings and a one-line Tempest reading. It turns off after 60 s; press
+**PRG** to wake it.
 
 ## Telemetry layout (Cayenne LPP)
 

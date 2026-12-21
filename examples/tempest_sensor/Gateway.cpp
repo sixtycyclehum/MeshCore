@@ -12,6 +12,7 @@
 #include <freertos/FreeRTOS.h>
 #include <freertos/semphr.h>
 #include <helpers/SensorManager.h>   // TELEM_PERM_*, TELEM_CHANNEL_SELF
+#include <helpers/CommonCLI.h>       // NodePrefs
 
 #include "WebPage.h"
 
@@ -120,9 +121,16 @@ static void gatewayTask(void* arg) {
   }
 }
 
-void Gateway::begin(const char* node_name, const char* admin_password) {
-  _node_name = node_name;
-  _admin_password = admin_password;
+const char* Gateway::nodeName() const { return _prefs ? _prefs->node_name : ""; }
+const char* Gateway::adminPassword() const { return _prefs ? _prefs->password : ""; }
+
+void Gateway::begin(NodePrefs* prefs) {
+  _prefs = prefs;
+  memset(_cli, 0, sizeof(_cli));
+  _cli_next_id = 1;
+  _udp_packets = 0;
+  _udp_last_from[0] = 0;
+  _udp_last_type[0] = 0;
   _mutex = xSemaphoreCreateMutex();
   memset(&_tempest, 0, sizeof(_tempest));
   memset(_mqtt_vals, 0, sizeof(_mqtt_vals));
@@ -446,7 +454,7 @@ void Gateway::wifiLoop() {
     bool want_ap = _cfg.wifi_ssid[0] == 0 || (now - _wifi_down_since > AP_FALLBACK_MS);
     if (want_ap && !_ap_active) {
       WiFi.mode(_cfg.wifi_ssid[0] ? WIFI_AP_STA : WIFI_AP);
-      const char* pw = (_admin_password && strlen(_admin_password) >= 8) ? _admin_password : NULL;
+      const char* pw = strlen(adminPassword()) >= 8 ? adminPassword() : NULL;
       WiFi.softAP(_ap_name, pw);
       _ap_active = true;
     }
@@ -475,6 +483,10 @@ void Gateway::udpLoop() {
     int r = udp.read(buf, sizeof(buf) - 1);
     if (r <= 0) continue;
     buf[r] = 0;
+    lock();
+    _udp_packets++;
+    copyStr(_udp_last_from, sizeof(_udp_last_from), udp.remoteIP().toString().c_str());
+    unlock();
     if (_cfg.tempest_enabled) handleTempestPacket(buf, r);
   }
 }
@@ -483,6 +495,9 @@ void Gateway::handleTempestPacket(const char* buf, size_t len) {
   JsonDocument d;
   if (deserializeJson(d, buf, len)) return;
   const char* type = d["type"] | "";
+  lock();
+  copyStr(_udp_last_type, sizeof(_udp_last_type), type);
+  unlock();
 
   if (strcmp(type, "obs_st") == 0) {
     JsonArrayConst obs = d["obs"][0];
@@ -647,7 +662,7 @@ void Gateway::taskLoop() {
 
 String Gateway::statusJson() {
   JsonDocument d;
-  d["node"] = _node_name;
+  d["node"] = nodeName();
   d["uptime_s"] = millis() / 1000;
   d["heap"] = ESP.getFreeHeap();
   JsonObject w = d["wifi"].to<JsonObject>();
@@ -668,6 +683,9 @@ String Gateway::statusJson() {
   tj["enabled"] = (bool)_cfg.tempest_enabled;
   tj["channel"] = _cfg.tempest_channel;
   tj["fresh"] = t_fresh;
+  tj["udp_packets"] = _udp_packets;
+  tj["udp_last_from"] = _udp_last_from;
+  tj["udp_last_type"] = _udp_last_type;
   if (t.valid) {
     tj["serial"] = t.serial;
     tj["age_s"] = (millis() - t.last_obs_millis) / 1000;
@@ -770,7 +788,185 @@ bool Gateway::handleCommand(char* cmd, char* reply) {
   return false;
 }
 
+/* ------------------------------------------------------------------ web console queue */
+
+static void sanitize(char* dst, size_t sz, const char* src) {
+  size_t j = 0;
+  for (size_t i = 0; src && src[i] && j < sz - 1; i++) {
+    unsigned char c = src[i];
+    if (c >= 0x20 && c != 0x7F) dst[j++] = c;
+  }
+  dst[j] = 0;
+  while (j > 0 && dst[j - 1] == ' ') dst[--j] = 0;   // trim trailing spaces
+}
+
+uint32_t Gateway::enqueueCli(const char* cmd) {
+  lock();
+  // reuse a free slot, else the oldest finished one
+  int pick = -1;
+  for (int i = 0; i < GW_CLI_SLOTS; i++) if (_cli[i].state == 0) { pick = i; break; }
+  if (pick < 0) {
+    uint32_t oldest = 0xFFFFFFFF;
+    for (int i = 0; i < GW_CLI_SLOTS; i++)
+      if (_cli[i].state == 2 && _cli[i].id < oldest) { oldest = _cli[i].id; pick = i; }
+  }
+  uint32_t id = 0;
+  if (pick >= 0) {
+    CliSlot& c = _cli[pick];
+    sanitize(c.cmd, sizeof(c.cmd), cmd);
+    c.reply[0] = 0;
+    c.id = id = _cli_next_id++;
+    c.state = c.cmd[0] ? 1 : 2;   // blank command: nothing to run
+  }
+  unlock();
+  return id;
+}
+
+bool Gateway::nextCli(uint32_t& id, char* cmd) {
+  bool found = false;
+  lock();
+  uint32_t lowest = 0xFFFFFFFF;
+  int pick = -1;
+  for (int i = 0; i < GW_CLI_SLOTS; i++)
+    if (_cli[i].state == 1 && _cli[i].id < lowest) { lowest = _cli[i].id; pick = i; }   // run in order
+  if (pick >= 0) {
+    id = _cli[pick].id;
+    strcpy(cmd, _cli[pick].cmd);
+    found = true;
+  }
+  unlock();
+  return found;
+}
+
+void Gateway::cliDone(uint32_t id, const char* reply) {
+  lock();
+  for (int i = 0; i < GW_CLI_SLOTS; i++) {
+    if (_cli[i].id == id) {
+      copyStr(_cli[i].reply, sizeof(_cli[i].reply), reply[0] ? reply : "(no reply)");
+      _cli[i].state = 2;
+    }
+  }
+  unlock();
+}
+
+bool Gateway::cliResult(uint32_t id, bool& done, String& reply) {
+  bool found = false;
+  lock();
+  for (int i = 0; i < GW_CLI_SLOTS; i++) {
+    if (_cli[i].id == id && _cli[i].state != 0) {
+      done = _cli[i].state == 2;
+      reply = _cli[i].reply;
+      found = true;
+    }
+  }
+  unlock();
+  return found;
+}
+
+/* ------------------------------------------------------------------ mesh settings */
+
+String Gateway::meshJson() {
+  JsonDocument d;
+  NodePrefs* p = _prefs;
+  d["name"] = p->node_name;
+  d["freq"] = p->freq;
+  d["bw"] = p->bw;
+  d["sf"] = p->sf;
+  d["cr"] = p->cr;
+  d["tx"] = p->tx_power_dbm;
+  d["lat"] = p->node_lat;
+  d["lon"] = p->node_lon;
+  d["advert_interval"] = p->advert_interval * 2;        // minutes
+  d["flood_advert_interval"] = p->flood_advert_interval; // hours
+  d["guest_password"] = p->guest_password;
+  String out;
+  serializeJson(d, out);
+  return out;
+}
+
+bool Gateway::applyMeshJson(const char* body, size_t len, String& ids_json, String& err) {
+  JsonDocument d;
+  if (deserializeJson(d, body, len)) { err = "bad JSON"; return false; }
+  NodePrefs* p = _prefs;
+  char cmd[160], v[120];
+  uint32_t ids[12];
+  int n = 0;
+  auto push = [&](const char* c) { if (n < 12) { uint32_t id = enqueueCli(c); if (id) ids[n++] = id; } };
+
+  if (d["name"].is<const char*>()) {
+    sanitize(v, sizeof(v), d["name"]);
+    if (v[0] && strcmp(v, p->node_name) != 0) { snprintf(cmd, sizeof(cmd), "set name %s", v); push(cmd); }
+  }
+  bool radio = false;
+  float freq = d["freq"] | p->freq, bw = d["bw"] | p->bw;
+  int sf = d["sf"] | (int)p->sf, cr = d["cr"] | (int)p->cr;
+  if (fabsf(freq - p->freq) > 0.0005f || fabsf(bw - p->bw) > 0.01f || sf != p->sf || cr != p->cr) {
+    snprintf(cmd, sizeof(cmd), "set radio %.3f,%g,%d,%d", freq, bw, sf, cr);
+    push(cmd);
+    radio = true;
+  }
+  int tx = d["tx"] | (int)p->tx_power_dbm;
+  if (tx != p->tx_power_dbm) { snprintf(cmd, sizeof(cmd), "set tx %d", tx); push(cmd); }
+  double lat = d["lat"] | p->node_lat, lon = d["lon"] | p->node_lon;
+  if (fabs(lat - p->node_lat) > 1e-6) { snprintf(cmd, sizeof(cmd), "set lat %.6f", lat); push(cmd); }
+  if (fabs(lon - p->node_lon) > 1e-6) { snprintf(cmd, sizeof(cmd), "set lon %.6f", lon); push(cmd); }
+  int ai = d["advert_interval"] | (int)(p->advert_interval * 2);
+  if (ai / 2 != p->advert_interval) { snprintf(cmd, sizeof(cmd), "set advert.interval %d", ai); push(cmd); }
+  int fai = d["flood_advert_interval"] | (int)p->flood_advert_interval;
+  if (fai != p->flood_advert_interval) { snprintf(cmd, sizeof(cmd), "set flood.advert.interval %d", fai); push(cmd); }
+  if (d["guest_password"].is<const char*>()) {
+    sanitize(v, sizeof(v), d["guest_password"]);
+    if (strcmp(v, p->guest_password) != 0) { snprintf(cmd, sizeof(cmd), "set guest.password %s", v); push(cmd); }
+  }
+  if (d["admin_password"].is<const char*>()) {
+    sanitize(v, sizeof(v), d["admin_password"]);
+    if (v[0] && strcmp(v, p->password) != 0) { snprintf(cmd, sizeof(cmd), "password %s", v); push(cmd); }
+  }
+
+  JsonDocument r;
+  r["ok"] = true;
+  r["reboot_needed"] = radio;
+  JsonArray a = r["ids"].to<JsonArray>();
+  for (int i = 0; i < n; i++) a.add(ids[i]);
+  serializeJson(r, ids_json);
+  return true;
+}
+
+/* ------------------------------------------------------------------ OLED */
+
+void Gateway::displayLines(char* wifi, char* ip, char* wx, size_t sz) {
+  if (WiFi.status() == WL_CONNECTED) {
+    snprintf(wifi, sz, "WiFi %s", _cfg.wifi_ssid);
+    snprintf(ip, sz, "%s", WiFi.localIP().toString().c_str());
+  } else if (_ap_active) {
+    snprintf(wifi, sz, "AP %s", _ap_name);
+    snprintf(ip, sz, "%s", WiFi.softAPIP().toString().c_str());
+  } else {
+    snprintf(wifi, sz, "WiFi connecting...");
+    snprintf(ip, sz, "%s", _cfg.wifi_ssid);
+  }
+  TempestData t;
+  if (!_cfg.tempest_enabled) {
+    snprintf(wx, sz, "Tempest off");
+  } else if (getTempest(t)) {
+    snprintf(wx, sz, "%.1fF %.0f%% %.0fG%.0f%s", t.temp_c * 9.0f / 5.0f + 32.0f, t.humidity,
+             windToUnits(t.wind_avg_ms), windToUnits(t.wind_gust_ms), windUnitName());
+  } else {
+    snprintf(wx, sz, "Tempest: waiting");
+  }
+}
+
 /* ------------------------------------------------------------------ web */
+
+static void collectBody(AsyncWebServerRequest* req, uint8_t* data, size_t len, size_t index, size_t total) {
+  if (total > 8192) return;
+  if (index == 0) {
+    req->_tempObject = malloc(total + 1);   // freed by the request destructor
+    if (!req->_tempObject) return;
+    ((char*)req->_tempObject)[total] = 0;
+  }
+  if (req->_tempObject) memcpy((char*)req->_tempObject + index, data, len);
+}
 
 static bool checkAuth(AsyncWebServerRequest* req) {
   const char* pw = gateway.adminPassword();
@@ -811,24 +1007,60 @@ void Gateway::startWeb() {
         req->send(400, "application/json", s);
       }
     },
-    nullptr,
-    [](AsyncWebServerRequest* req, uint8_t* data, size_t len, size_t index, size_t total) {
-      if (total > 8192) return;
-      if (index == 0) {
-        req->_tempObject = malloc(total + 1);   // freed by the request destructor
-        if (!req->_tempObject) return;
-        ((char*)req->_tempObject)[total] = 0;
+    nullptr, collectBody);
+
+  web->on("/api/mesh", HTTP_GET, [](AsyncWebServerRequest* req) {
+    if (!checkAuth(req)) return;
+    req->send(200, "application/json", gateway.meshJson());
+  });
+  web->on("/api/mesh", HTTP_POST,
+    [](AsyncWebServerRequest* req) {
+      if (!checkAuth(req)) return;
+      if (!req->_tempObject) { req->send(400, "application/json", "{\"ok\":false,\"error\":\"empty body\"}"); return; }
+      const char* body = (const char*)req->_tempObject;
+      String ids, err;
+      if (gateway.applyMeshJson(body, strlen(body), ids, err)) {
+        req->send(200, "application/json", ids);
+      } else {
+        JsonDocument r; r["ok"] = false; r["error"] = err;
+        String s; serializeJson(r, s);
+        req->send(400, "application/json", s);
       }
-      if (req->_tempObject) memcpy((char*)req->_tempObject + index, data, len);
-    });
+    },
+    nullptr, collectBody);
+
+  // web console: POST {"cmd":"..."} -> {"id":n}; GET /api/cli?id=n -> {"done":bool,"reply":"..."}
+  web->on("/api/cli", HTTP_POST,
+    [](AsyncWebServerRequest* req) {
+      if (!checkAuth(req)) return;
+      JsonDocument d;
+      const char* body = (const char*)req->_tempObject;
+      if (!body || deserializeJson(d, body) || !d["cmd"].is<const char*>()) {
+        req->send(400, "application/json", "{\"ok\":false,\"error\":\"need cmd\"}"); return;
+      }
+      uint32_t id = gateway.enqueueCli(d["cmd"]);
+      if (!id) { req->send(503, "application/json", "{\"ok\":false,\"error\":\"busy, try again\"}"); return; }
+      req->send(200, "application/json", String("{\"ok\":true,\"id\":") + String((int)id) + "}");
+    },
+    nullptr, collectBody);
+  web->on("/api/cli", HTTP_GET, [](AsyncWebServerRequest* req) {
+    if (!checkAuth(req)) return;
+    if (!req->hasParam("id")) { req->send(400, "application/json", "{}"); return; }
+    uint32_t id = (uint32_t)req->getParam("id")->value().toInt();
+    bool done; String reply;
+    if (!gateway.cliResult(id, done, reply)) { req->send(404, "application/json", "{\"done\":true,\"reply\":\"(expired)\"}"); return; }
+    JsonDocument r; r["done"] = done; r["reply"] = reply;
+    String s; serializeJson(r, s);
+    req->send(200, "application/json", s);
+  });
   web->on("/api/restart", HTTP_POST, [](AsyncWebServerRequest* req) {
     if (!checkAuth(req)) return;
     req->send(200, "application/json", "{\"ok\":true}");
     gateway.requestRestart(1000);
   });
 
-  AsyncElegantOTA.setID(_node_name);
-  AsyncElegantOTA.begin(web, "admin", _admin_password ? _admin_password : "");
+  AsyncElegantOTA.setID(nodeName());
+  AsyncElegantOTA.begin(web, "admin", adminPassword());
 
   web->onNotFound([](AsyncWebServerRequest* req) { req->send(404, "text/plain", "Not found"); });
   web->begin();

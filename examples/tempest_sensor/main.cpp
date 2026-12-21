@@ -119,7 +119,7 @@ void setup() {
   the_mesh.begin(fs);
 
   board.setInhibitSleep(true);   // Wi-Fi gateway stays awake
-  gateway.begin(the_mesh.getNodeName(), the_mesh.getNodePrefs()->password);
+  gateway.begin(the_mesh.getNodePrefs());
 
 #ifdef DISPLAY_CLASS
   ui_task.begin(the_mesh.getNodePrefs(), FIRMWARE_BUILD_DATE, FIRMWARE_VERSION, "< Sensor >");
@@ -165,6 +165,18 @@ void loop() {
   }
 
   board.loop();   // let the board feed its watchdog, run periodic housekeeping
+
+  // run one queued command from the web console per pass
+  {
+    uint32_t cli_id;
+    char cli_cmd[160];
+    if (gateway.nextCli(cli_id, cli_cmd)) {
+      char cli_reply[160];
+      cli_reply[0] = 0;
+      the_mesh.handleCommand(NULL, 0, cli_cmd, cli_reply);   // same as typing it on serial
+      gateway.cliDone(cli_id, cli_reply);
+    }
+  }
 
   // keep the mesh clock right from NTP (only ever moves it forward)
   uint32_t ntp = gateway.takeNtpTime();

@@ -12,6 +12,9 @@
 #include <CayenneLPP.h>
 
 #define GW_MAX_MQTT_MAPS   8
+#define GW_CLI_SLOTS       12   // queued CLI commands from the web page
+
+class NodePrefs;
 #define GW_CONFIG_VERSION  1
 
 // how wind speed / rain are reported over LPP (as 0.01-resolution analog values)
@@ -106,13 +109,22 @@ struct MqttValue {
 
 class Gateway {
 public:
-  void begin(const char* node_name, const char* admin_password);
+  void begin(NodePrefs* prefs);
 
   // called from the mesh loop (core 1)
   void addTelemetry(uint8_t perms, CayenneLPP& lpp);
   bool getTempest(TempestData& out);       // returns false if no fresh data
   uint32_t takeNtpTime();                  // non-zero once, after the first NTP sync
   bool handleCommand(char* command, char* reply);   // "wifi ...", "wx" CLI
+
+  // Web console: commands queued by the web task, run by the mesh loop (core 1)
+  uint32_t enqueueCli(const char* cmd);            // returns id (0 = queue full)
+  bool     nextCli(uint32_t& id, char* cmd);       // mesh loop: fetch next pending command
+  void     cliDone(uint32_t id, const char* reply);
+  bool     cliResult(uint32_t id, bool& done, String& reply);
+
+  // short lines for the OLED
+  void displayLines(char* wifi, char* ip, char* wx, size_t sz);
   uint8_t tempestChannel() const { return _cfg.tempest_channel; }
 
   // helpers shared with the web UI
@@ -126,10 +138,12 @@ public:
   void taskLoop();
   String statusJson();
   String configJson();
+  String meshJson();
+  bool   applyMeshJson(const char* body, size_t len, String& ids_json, String& err);
   bool   applyConfigJson(const char* body, size_t len, String& err);
 
-  const char* nodeName() const { return _node_name; }
-  const char* adminPassword() const { return _admin_password; }
+  const char* nodeName() const;
+  const char* adminPassword() const;
   void requestRestart(uint32_t delay_ms) { _restart_at = millis() + delay_ms; }
 
 private:
@@ -154,8 +168,13 @@ private:
   uint16_t      _strike_bins[60];      // per-minute lightning counts
   uint32_t      _strike_bin_minute[60];
 
-  const char*   _node_name;
-  const char*   _admin_password;
+  NodePrefs*    _prefs;
+  struct CliSlot { uint32_t id; uint8_t state; char cmd[160]; char reply[160]; };  // state 0 free, 1 pending, 2 done
+  CliSlot       _cli[GW_CLI_SLOTS];
+  uint32_t      _cli_next_id;
+  uint32_t      _udp_packets;
+  char          _udp_last_from[20];
+  char          _udp_last_type[16];
   void*         _mutex;
   volatile uint32_t _ntp_time;
   volatile bool _ntp_reported;

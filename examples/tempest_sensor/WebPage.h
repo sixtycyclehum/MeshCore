@@ -25,6 +25,7 @@ th{font-size:12px;color:var(--mute);font-weight:600}
 label{display:block;font-size:12px;color:var(--mute);margin-bottom:3px}
 input,select{width:100%;padding:7px 8px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--ink);font:inherit}
 input[type=checkbox]{width:auto}
+input:disabled,select:disabled{opacity:.55;cursor:not-allowed}
 .form{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:10px 14px}
 .chk{display:flex;align-items:center;gap:8px;font-size:14px;color:var(--ink)}
 button{font:inherit;padding:8px 14px;border-radius:6px;border:1px solid var(--acc);background:var(--acc);color:#fff;cursor:pointer}
@@ -37,6 +38,16 @@ td input,td select{min-width:70px}td.n{width:28px;color:var(--mute)}
 #con .c{color:var(--acc)}#con .r{color:var(--ink)}#con .h{color:var(--mute)}
 .crow{display:flex;gap:8px;margin-top:8px}.crow input{font-family:ui-monospace,Menlo,Consolas,monospace}
 .chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}.chips button{padding:3px 9px;font-size:13px}
+details.slot{border:1px solid var(--line);border-radius:8px;margin-top:8px}
+details.slot>summary{list-style:none;cursor:pointer;display:flex;align-items:center;gap:10px;padding:9px 12px;flex-wrap:wrap}
+details.slot>summary::-webkit-details-marker{display:none}
+details.slot[open]>summary{border-bottom:1px solid var(--line)}
+.dot{width:10px;height:10px;border-radius:50%;background:var(--line);flex:none}
+.dot.connected{background:var(--ok)}.dot.connecting,.dot.waiting{background:#d39b2a}.dot.error{background:var(--bad)}
+.sn{font-weight:600;min-width:9ch}.sh{color:var(--mute);font-size:13px;flex:1;min-width:12ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.st{font-size:13px;white-space:nowrap}.st.error{color:var(--bad)}.st.connected{color:var(--ok)}
+.slotbody{padding:12px}
+.mem{font-size:13px;color:var(--mute)}
 footer{font-size:12px;color:var(--mute);text-align:center;margin:8px 0 24px}a{color:var(--acc)}
 </style></head><body><main>
 <header><h1 id="node">Tempest gateway</h1><span id="wifi" class="pill">Wi-Fi</span><span id="tp" class="pill">Tempest</span><span id="mq" class="pill">MQTT</span></header>
@@ -126,6 +137,22 @@ footer{font-size:12px;color:var(--mute);text-align:center;margin:8px 0 24px}a{co
 </section>
 
 <div class="bar"><button type="submit">Save &amp; reboot</button><button type="button" class="ghost" id="rb">Reboot</button><span id="msg"></span></div>
+</form>
+
+<form id="of">
+<section><h2>Packet observer</h2>
+<div class="form">
+<div class="chk"><input type="checkbox" name="enabled" id="oe"><label for="oe" style="margin:0;color:var(--ink)">Report received packets</label></div>
+<div><label>IATA code (nearest airport, e.g. MBS)</label><input name="iata" maxlength="7" style="text-transform:uppercase"></div>
+<div><label>Re-send status every (min, 0 = only on connect)</label><input name="status_minutes" type="number" min="0" max="120"></div>
+<div><label>Owner public key (optional, LetsMesh)</label><input name="owner_key" maxlength="64" placeholder="your companion's 64-hex key"></div>
+<div><label>Owner email (optional, LetsMesh)</label><input name="owner_email" maxlength="63"></div>
+</div>
+<p class="mem" id="omem"></p>
+<div id="slots"></div>
+<div class="bar"><button type="submit">Save observer &amp; reboot</button><span id="omsg"></span></div>
+<p class="note">Publishes to <code>meshcore/{IATA}/{PUBLIC_KEY}/packets</code> and <code>…/status</code> (same as meshcoretomqtt), so LetsMesh, MeshMapper and tools like CoreScope read it. Each secure (TLS/WSS) host needs ~40 KB of RAM; if one can't fit it shows a low-memory error.</p>
+</section>
 </form>
 <footer>Firmware update: <a href="/update">/update</a> · login <code>admin</code> / node admin password</footer>
 </main>
@@ -230,5 +257,60 @@ mf.addEventListener('submit',async e=>{e.preventDefault();const b={};
  m.className=bad?'err':'okm';m.textContent=bad?'Some settings were rejected - see the console.':(j.reboot_needed?'Saved. Reboot to apply the radio change.':'Saved.');
  loadMesh();status();});
 $('#adv').onclick=async()=>{conAdd('c','> advert');conAdd('r',await runCli('advert'))};
-load();loadMesh();status();setInterval(status,5000);
+// ---------- observer ----------
+const of=$('#of');let ocfg=null;
+const TR=[['tcp','TCP'],['tls','TLS'],['ws','WebSocket'],['wss','WebSocket + TLS']],AU=[['none','None'],['password','Username / password'],['token','MeshCore token']];
+const opt=(list,v)=>list.map(([k,l])=>`<option value="${k}" ${k==v?'selected':''}>${l}</option>`).join('');
+function slotHtml(s,i){const pre=ocfg.presets.map((p,j)=>`<option value="${j}" ${j==s.preset?'selected':''}>${esc(p.label)}</option>`).join('');
+ return `<details class="slot" data-i="${i}"><summary><span class="dot" id="od${i}"></span><span class="sn">${i+1}. <span class="snm">${esc(s.name||'Host '+(i+1))}</span></span>
+ <span class="sh">${esc(s.host)}</span><span class="st" id="os${i}">${s.enabled?'…':'off'}</span></summary><div class="slotbody"><div class="form">
+ <div class="chk"><input type="checkbox" data-k="enabled" id="se${i}" ${s.enabled?'checked':''}><label for="se${i}" style="margin:0;color:var(--ink)">Enabled</label></div>
+ <div><label>Preset</label><select data-k="preset">${pre}</select></div>
+ <div><label>Name</label><input data-k="name" maxlength="23" value="${esc(s.name)}"></div>
+ <div><label>Server</label><input data-k="host" data-fixed maxlength="63" value="${esc(s.host)}"></div>
+ <div><label>Port</label><input data-k="port" data-fixed type="number" min="1" max="65535" value="${s.port}"></div>
+ <div><label>Transport</label><select data-k="transport" data-fixed>${opt(TR,s.transport)}</select></div>
+ <div><label>WebSocket path</label><input data-k="path" data-fixed maxlength="23" value="${esc(s.path)}"></div>
+ <div><label>Login</label><select data-k="auth" data-fixed>${opt(AU,s.auth)}</select></div>
+ <div><label>Token audience (blank = server)</label><input data-k="audience" data-fixed maxlength="63" value="${esc(s.audience)}"></div>
+ <div><label>Username</label><input data-k="username" maxlength="47" value="${esc(s.username)}"></div>
+ <div><label>Password ${s.password_set?'(set)':''}</label><input data-k="password" type="password" maxlength="71" placeholder="leave blank to keep"></div>
+ <div><label>Status topic</label><input data-k="topic_status" maxlength="95" value="${esc(s.topic_status)}" placeholder="${esc(ocfg.default_topic_status)}"></div>
+ <div><label>Packets topic</label><input data-k="topic_packets" maxlength="95" value="${esc(s.topic_packets)}" placeholder="${esc(ocfg.default_topic_packets)}"></div>
+ </div></div></details>`}
+function lockPreset(d){const p=+d.querySelector('[data-k=preset]').value;
+ d.querySelectorAll('[data-fixed]').forEach(el=>el.disabled=p>0);
+ const a=d.querySelector('[data-k=auth]').value;
+ d.querySelector('[data-k=username]').closest('div').style.display=a=='password'?'':'none';
+ d.querySelector('[data-k=password]').closest('div').style.display=a=='password'?'':'none';
+ d.querySelector('[data-k=audience]').closest('div').style.display=a=='token'?'':'none';
+ const t=d.querySelector('[data-k=transport]').value;d.querySelector('[data-k=path]').closest('div').style.display=(t=='ws'||t=='wss')?'':'none';}
+function wireSlot(d){const ps=d.querySelector('[data-k=preset]');
+ ps.addEventListener('change',()=>{const p=ocfg.presets[+ps.value];if(+ps.value>0){
+  d.querySelector('[data-k=host]').value=p.host;d.querySelector('[data-k=port]').value=p.port;d.querySelector('[data-k=transport]').value=p.transport;
+  d.querySelector('[data-k=path]').value=p.path;d.querySelector('[data-k=auth]').value=p.auth;d.querySelector('[data-k=audience]').value=p.host;
+  const nm=d.querySelector('[data-k=name]');if(!nm.value||ocfg.presets.some(q=>q.label==nm.value))nm.value=p.label;}
+  d.querySelector('.sh').textContent=d.querySelector('[data-k=host]').value;d.querySelector('.snm').textContent=d.querySelector('[data-k=name]').value;lockPreset(d)});
+ ['auth','transport'].forEach(k=>d.querySelector(`[data-k=${k}]`).addEventListener('change',()=>lockPreset(d)));
+ d.querySelector('[data-k=host]').addEventListener('input',e=>d.querySelector('.sh').textContent=e.target.value);
+ d.querySelector('[data-k=name]').addEventListener('input',e=>d.querySelector('.snm').textContent=e.target.value||'Host');
+ lockPreset(d);}
+async function loadObs(){ocfg=await (await fetch('/api/observer')).json();
+ for(const n of ['iata','status_minutes','owner_key','owner_email'])of[n].value=ocfg[n];of.enabled.checked=ocfg.enabled;
+ $('#slots').innerHTML=ocfg.slots.map(slotHtml).join('');document.querySelectorAll('details.slot').forEach(wireSlot);obsStatus();}
+const kb=n=>Math.round(n/1024)+' KB';
+const dur=s=>s<120?s+'s':s<7200?Math.round(s/60)+'m':Math.round(s/3600)+'h';
+async function obsStatus(){if(!ocfg)return;try{const s=await (await fetch('/api/observer/status')).json();
+ $('#omem').textContent=`Free memory ${kb(s.free_heap)} (largest block ${kb(s.largest_block)}) · ${s.rx} packets heard since boot`;
+ s.slots.forEach((x,i)=>{const dot=$('#od'+i),st=$('#os'+i);if(!dot)return;dot.className='dot '+x.state;st.className='st '+x.state;
+  st.textContent=x.state=='connected'?`Connected ${dur(x.up_s)} · ${x.sent} sent${x.dropped?' · '+x.dropped+' dropped':''}`:
+   x.state=='off'?'off':x.state=='connecting'?'Connecting…':(x.text||x.state)+(x.sent?` · ${x.sent} sent`:'');});
+ }catch(e){}}
+of.addEventListener('submit',async e=>{e.preventDefault();const b={enabled:of.enabled.checked,iata:of.iata.value.trim(),status_minutes:+of.status_minutes.value,owner_key:of.owner_key.value.trim(),owner_email:of.owner_email.value.trim()};
+ b.slots=[...document.querySelectorAll('details.slot')].map(d=>{const o={};d.querySelectorAll('[data-k]').forEach(el=>{const k=el.dataset.k;
+  o[k]=el.type=='checkbox'?el.checked:(el.type=='number'||k=='preset')?Number(el.value):el.value});return o});
+ const m=$('#omsg');m.className='';m.textContent='Saving…';
+ try{const r=await fetch('/api/observer',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)});const j=await r.json();
+  if(j.ok){m.className='okm';m.textContent='Saved. Rebooting — reload in ~15 s.'}else{m.className='err';m.textContent=j.error||'Save failed'}}catch(e){m.className='err';m.textContent='Save failed'}});
+load();loadMesh();loadObs();status();setInterval(status,5000);setInterval(obsStatus,3000);
 </script></body></html>)HTML";

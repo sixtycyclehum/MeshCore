@@ -1,5 +1,6 @@
 #include "SensorMesh.h"
 #include "Gateway.h"
+#include "Observer.h"
 
 class MyMesh : public SensorMesh {
 public:
@@ -43,7 +44,12 @@ protected:
     gateway.addTelemetry(requester_permissions, telemetry);
   }
 
-  bool includeMcuTemperature() override { return false; }   // the ESP32's own temp just confuses people
+  bool includeMcuTemperature() override { return false; }
+
+  // every received packet -> observer hosts (LetsMesh, MeshMapper, your broker ...)
+  void logRx(mesh::Packet* pkt, int len, float score) override {
+    observer.onRx(pkt, len, pkt->getSNR(), _radio->getLastRSSI(), score, _radio->getEstAirtimeFor(len));
+  }   // the ESP32's own temp just confuses people
 
   /* ---------- weather replies: DM and group channel ---------- */
   mesh::GroupChannel bot_channel;
@@ -134,7 +140,7 @@ protected:
   }
 
   bool handleCustomCommand(uint32_t sender_timestamp, char* command, char* reply) override {
-    return gateway.handleCommand(command, reply);   // wx, wifi ..., start ota
+    return gateway.handleCommand(command, reply) || observer.handleCommand(command, reply);   // wx, wifi, observer ...
   }
   /* ======================================================================= */
 };
@@ -209,6 +215,7 @@ void setup() {
   the_mesh.begin(fs);
 
   board.setInhibitSleep(true);   // Wi-Fi gateway stays awake
+  observer.begin(&the_mesh.self_id, the_mesh.getNodePrefs());   // before the gateway task starts using it
   gateway.begin(the_mesh.getNodePrefs());
   the_mesh.setupBot();
 

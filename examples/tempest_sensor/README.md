@@ -48,6 +48,27 @@ Wi-Fi can also be set from the CLI (serial or remote admin):
 Timings and the dimmed brightness are on the web page (default: 10 s info,
 4 s per page, 3 min of scrolling; 0 min = never blank).
 
+## Packet observer (optional)
+
+Off by default. Turn it on in the **Packet observer** section of the web page to
+report every received LoRa packet to up to **8 MQTT hosts** at once:
+
+* **Presets:** LetsMesh US, LetsMesh EU, MeshMapper (WSS on port 443, logged in
+  with a token signed by this node's own key), or **Custom** (any host and port;
+  TCP, TLS, WebSocket or WebSocket+TLS; no login, username/password, or token).
+* **Topics:** `meshcore/{IATA}/{PUBLIC_KEY}/packets` and `.../status`, with the same
+  JSON as meshcoretomqtt / meshcore-packet-capture, so LetsMesh, MeshMapper,
+  CoreScope and similar tools can read it. You can override topics per host.
+* **Status:** each host shows a live dot: green = connected (uptime, packets
+  sent), amber = connecting or waiting (Wi-Fi, clock), red = error with the
+  reason (login refused, can't find host, TLS certificate, low memory...).
+* Set your **IATA** code (nearest airport, e.g. `MBS`) first. Owner key and email
+  are optional LetsMesh extras.
+* **Memory:** each secure (TLS/WSS) host needs ~40 KB of RAM and the V3 has no
+  extra memory chip, so plan on about three secure hosts plus any number of
+  plain-TCP ones. The page shows free memory.
+* `observer` on the CLI prints a one-line summary.
+
 ## Telemetry layout (Cayenne LPP)
 
 Channel 1 is the node itself (battery). The ESP32 chip temperature is left out

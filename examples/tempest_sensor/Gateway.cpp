@@ -15,6 +15,7 @@
 #include <helpers/CommonCLI.h>       // NodePrefs
 
 #include "WebPage.h"
+#include "Observer.h"
 
 #define TEMPEST_UDP_PORT      50222
 #define AP_FALLBACK_MS        30000UL    // start the set-up access point after this long without Wi-Fi
@@ -712,6 +713,7 @@ void Gateway::taskLoop() {
   wifiLoop();
   udpLoop();
   mqttLoop();
+  observer.loop();
   if (_restart_at && (int32_t)(millis() - _restart_at) >= 0) ESP.restart();
 }
 
@@ -1102,7 +1104,7 @@ void Gateway::displayLines(char* wifi, char* ip, char* wx, size_t sz) {
 /* ------------------------------------------------------------------ web */
 
 static void collectBody(AsyncWebServerRequest* req, uint8_t* data, size_t len, size_t index, size_t total) {
-  if (total > 8192) return;
+  if (total > 16384) return;
   if (index == 0) {
     req->_tempObject = malloc(total + 1);   // freed by the request destructor
     if (!req->_tempObject) return;
@@ -1164,6 +1166,32 @@ void Gateway::startWeb() {
       String ids, err;
       if (gateway.applyMeshJson(body, strlen(body), ids, err)) {
         req->send(200, "application/json", ids);
+      } else {
+        JsonDocument r; r["ok"] = false; r["error"] = err;
+        String s; serializeJson(r, s);
+        req->send(400, "application/json", s);
+      }
+    },
+    nullptr, collectBody);
+
+  // packet observer
+  // (register /status first: "/api/observer" would also match "/api/observer/status")
+  web->on("/api/observer/status", HTTP_GET, [](AsyncWebServerRequest* req) {
+    if (!checkAuth(req)) return;
+    req->send(200, "application/json", observer.statusJson());
+  });
+  web->on("/api/observer", HTTP_GET, [](AsyncWebServerRequest* req) {
+    if (!checkAuth(req)) return;
+    req->send(200, "application/json", observer.configJson());
+  });
+  web->on("/api/observer", HTTP_POST,
+    [](AsyncWebServerRequest* req) {
+      if (!checkAuth(req)) return;
+      if (!req->_tempObject) { req->send(400, "application/json", "{\"ok\":false,\"error\":\"empty body\"}"); return; }
+      const char* body = (const char*)req->_tempObject;
+      String err;
+      if (observer.applyConfigJson(body, strlen(body), err)) {
+        req->send(200, "application/json", "{\"ok\":true}");
       } else {
         JsonDocument r; r["ok"] = false; r["error"] = err;
         String s; serializeJson(r, s);

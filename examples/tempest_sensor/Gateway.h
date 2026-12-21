@@ -84,6 +84,17 @@ struct GatewayConfig {
   char     bot_key_hex[33];    // 32 hex chars for a private channel; blank = derive (#hashtag / Public)
   char     bot_trigger[16];    // default "wx"
   uint16_t bot_cooldown_s;     // min seconds between channel replies
+  // ---- v3 additions: OLED ----
+  uint8_t  oled_info_s;        // seconds on the Wi-Fi / IP / radio page after waking
+  uint8_t  oled_page_s;        // seconds per weather page
+  uint8_t  oled_scroll_min;    // minutes of weather scrolling before blanking (0 = never blank)
+  uint8_t  oled_dim;           // contrast while scrolling, 1-255 (full brightness is 207)
+};
+
+struct OledPage {
+  char label[22];   // small, top line
+  char big[12];     // large value
+  char sub[22];     // small, bottom line
 };
 
 struct TempestData {
@@ -138,6 +149,7 @@ public:
   uint8_t tempestChannel() const { return _cfg.tempest_channel; }
   const GatewayConfig& config() const { return _cfg; }   // read-only; changes go through save + reboot
   bool weatherText(char* out, size_t sz);                // "Coleman: 36°F, 97% RH, ..." (false if no data)
+  int  weatherPages(OledPage* pages, int max);           // pages for the OLED (CP437 text); 0 = no data
   const char* locationName() const;
 
   // helpers shared with the web UI

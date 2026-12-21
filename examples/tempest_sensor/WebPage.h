@@ -104,6 +104,14 @@ footer{font-size:12px;color:var(--mute);text-align:center;margin:8px 0 24px}a{co
 </div>
 <p class="note" id="wxprev">Anyone logged in can DM the trigger word. On the channel, "<b>wx</b>" gets every station; "<b>wx coleman</b>" gets only stations whose location or name contains "coleman". Each station waits a random 2–8 s before answering, so several can share a channel.</p></section>
 
+<section><h2>Screen</h2><div class="form">
+<div><label>Info page after waking (seconds)</label><input name="oled_info_s" type="number" min="1" max="255"></div>
+<div><label>Each weather page (seconds)</label><input name="oled_page_s" type="number" min="1" max="60"></div>
+<div><label>Scroll for (minutes, 0 = never blank)</label><input name="oled_scroll_min" type="number" min="0" max="240"></div>
+<div><label>Dimmed brightness (1–255, full is 207)</label><input name="oled_dim" type="number" min="1" max="255"></div>
+</div>
+<p class="note">Wakes on the Wi-Fi / IP / radio page at full brightness, then dims and cycles temperature, humidity, pressure, wind, rain, UV and lightning, then blanks. Press <b>PRG</b> once to start over; hold it to power off.</p></section>
+
 <section><h2>MQTT broker</h2><div class="form">
 <div class="chk"><input type="checkbox" name="mqtt_enabled" id="me"><label for="me" style="margin:0;color:var(--ink)">Enable MQTT</label></div>
 <div><label>Host</label><input name="mqtt_host" maxlength="63"></div>

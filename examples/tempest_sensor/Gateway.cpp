@@ -290,6 +290,10 @@ void Gateway::setDefaults() {
   copyStr(_cfg.bot_channel, sizeof(_cfg.bot_channel), "#weather");
   copyStr(_cfg.bot_trigger, sizeof(_cfg.bot_trigger), "wx");
   _cfg.bot_cooldown_s = 30;
+  _cfg.oled_info_s = 10;
+  _cfg.oled_page_s = 4;
+  _cfg.oled_scroll_min = 3;
+  _cfg.oled_dim = 40;
   for (int i = 0; i < GW_MAX_MQTT_MAPS; i++) {
     _cfg.maps[i].channel = 20 + i;
     _cfg.maps[i].type = MAP_ANALOG;
@@ -352,6 +356,10 @@ String Gateway::configJson() {
   d["bot_key_hex"] = _cfg.bot_key_hex;
   d["bot_trigger"] = _cfg.bot_trigger;
   d["bot_cooldown_s"] = _cfg.bot_cooldown_s;
+  d["oled_info_s"] = _cfg.oled_info_s;
+  d["oled_page_s"] = _cfg.oled_page_s;
+  d["oled_scroll_min"] = _cfg.oled_scroll_min;
+  d["oled_dim"] = _cfg.oled_dim;
   JsonArray a = d["maps"].to<JsonArray>();
   for (int i = 0; i < GW_MAX_MQTT_MAPS; i++) {
     const MqttMap& m = _cfg.maps[i];
@@ -429,6 +437,10 @@ bool Gateway::applyConfigJson(const char* body, size_t len, String& err) {
     if (c.bot_trigger[0] == 0) copyStr(c.bot_trigger, sizeof(c.bot_trigger), "wx");
   }
   if (!d["bot_cooldown_s"].isNull()) c.bot_cooldown_s = constrain(d["bot_cooldown_s"].as<int>(), 0, 3600);
+  if (!d["oled_info_s"].isNull()) c.oled_info_s = constrain(d["oled_info_s"].as<int>(), 1, 255);
+  if (!d["oled_page_s"].isNull()) c.oled_page_s = constrain(d["oled_page_s"].as<int>(), 1, 60);
+  if (!d["oled_scroll_min"].isNull()) c.oled_scroll_min = constrain(d["oled_scroll_min"].as<int>(), 0, 240);
+  if (!d["oled_dim"].isNull()) c.oled_dim = constrain(d["oled_dim"].as<int>(), 1, 255);
 
   if (d["maps"].is<JsonArrayConst>()) {
     JsonArrayConst a = d["maps"];
@@ -814,6 +826,68 @@ bool Gateway::weatherText(char* out, size_t sz) {
   snprintf(out, sz, "%s: %s, %.0f%% RH, %s. %s. %s. UV %.1f. %s.",
            locationName(), temp, t.humidity, pres, wind, rain, t.uv, ltng);
   return true;
+}
+
+#define DEG "\xF8"   // degree sign in the OLED's CP437 font
+
+int Gateway::weatherPages(OledPage* pg, int max) {
+  TempestData t;
+  if (!getTempest(t) || max < 7) return 0;
+  int n = 0;
+  auto add = [&](const char* label, const char* big, const char* sub) {
+    copyStr(pg[n].label, sizeof(pg[n].label), label);
+    copyStr(pg[n].big, sizeof(pg[n].big), big);
+    copyStr(pg[n].sub, sizeof(pg[n].sub), sub);
+    n++;
+  };
+  char big[16], sub[32];
+  float tf = t.temp_c * 9.0f / 5.0f + 32.0f;
+
+  // temperature
+  if (_cfg.temp_units == 1) { snprintf(big, sizeof(big), "%.1f" DEG "C", t.temp_c); snprintf(sub, sizeof(sub), "%.0f" DEG "F", tf); }
+  else                      { snprintf(big, sizeof(big), "%.0f" DEG "F", tf);       snprintf(sub, sizeof(sub), "%.1f" DEG "C", t.temp_c); }
+  add("TEMPERATURE", big, sub);
+
+  // humidity + dew point (Magnus formula)
+  float g = logf(fmaxf(t.humidity, 1.0f) / 100.0f) + 17.62f * t.temp_c / (243.12f + t.temp_c);
+  float dp = 243.12f * g / (17.62f - g);
+  snprintf(big, sizeof(big), "%.0f%%", t.humidity);
+  if (_cfg.temp_units == 1) snprintf(sub, sizeof(sub), "Dew point %.0f" DEG "C", dp);
+  else                      snprintf(sub, sizeof(sub), "Dew point %.0f" DEG "F", dp * 9.0f / 5.0f + 32.0f);
+  add("HUMIDITY", big, sub);
+
+  // pressure
+  float p = seaLevelPressure(t.station_pressure_mb, t.temp_c);
+  if (_cfg.pressure_units == 1) { snprintf(big, sizeof(big), "%.0f", p);            snprintf(sub, sizeof(sub), "hPa  (%.2f inHg)", p * 0.02953f); }
+  else                          { snprintf(big, sizeof(big), "%.2f", p * 0.02953f); snprintf(sub, sizeof(sub), "inHg  (%.0f hPa)", p); }
+  add("PRESSURE", big, sub);
+
+  // wind
+  float avg = windToUnits(t.wind_avg_ms), gust = windToUnits(t.wind_gust_ms);
+  if (avg < 0.5f && gust < 0.5f) { snprintf(big, sizeof(big), "Calm"); snprintf(sub, sizeof(sub), " "); }
+  else {
+    snprintf(big, sizeof(big), "%s %.0f", compass(t.wind_dir_deg), avg);
+    snprintf(sub, sizeof(sub), "%s, gust %.0f  %.0f" DEG, windUnitName(), gust, t.wind_dir_deg);
+  }
+  add("WIND", big, sub);
+
+  // rain
+  if (_cfg.rain_units == RAIN_MM) { snprintf(big, sizeof(big), "%.1f", t.rain_today_mm);            snprintf(sub, sizeof(sub), "mm since midnight"); }
+  else                            { snprintf(big, sizeof(big), "%.2f", rainToUnits(t.rain_today_mm)); snprintf(sub, sizeof(sub), "in since midnight"); }
+  add("RAIN TODAY", big, sub);
+
+  // sun
+  snprintf(big, sizeof(big), "%.1f", t.uv);
+  snprintf(sub, sizeof(sub), "%.0f W/m2  %.0fk lux", t.solar_wm2, t.lux / 1000.0f);
+  add("UV INDEX", big, sub);
+
+  // lightning
+  snprintf(big, sizeof(big), "%u", t.strikes_last_hour);
+  if (t.strikes_last_hour) snprintf(sub, sizeof(sub), "/hr, last %.0f km", t.last_strike_km);
+  else                     snprintf(sub, sizeof(sub), "strikes last hour");
+  add("LIGHTNING", big, sub);
+
+  return n;
 }
 
 bool Gateway::handleCommand(char* cmd, char* reply) {

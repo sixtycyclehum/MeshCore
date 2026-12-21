@@ -39,9 +39,14 @@ Wi-Fi can also be set from the CLI (serial or remote admin):
 
 ## Screen
 
-The OLED shows the node name, Wi-Fi network (or set-up hotspot name), IP address,
-radio settings and a one-line Tempest reading. It turns off after 60 s; press
-**PRG** to wake it.
+* **Wake** (power-up or one press of **PRG**): node name, Wi-Fi network (or
+  set-up hotspot), IP address and radio settings, at full brightness.
+* **Then** it dims and cycles big-number weather pages: temperature, humidity
+  (+ dew point), pressure, wind (+ gust), rain today, UV (+ sun), lightning.
+* **Then** it blanks. Press **PRG** once to start over; hold it to power off.
+
+Timings and the dimmed brightness are on the web page (default: 10 s info,
+4 s per page, 3 min of scrolling; 0 min = never blank).
 
 ## Telemetry layout (Cayenne LPP)
 

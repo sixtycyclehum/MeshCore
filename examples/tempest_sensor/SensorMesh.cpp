@@ -221,7 +221,7 @@ uint8_t SensorMesh::handleRequest(ClientInfo* from, uint32_t sender_timestamp, u
     sensors.querySensors(perm_mask, telemetry);
     addExtraTelemetry(perm_mask, telemetry);   // Tempest / MQTT gateway values
     // TODO: let requester know permissions they have:  telemetry.addPresence(TELEM_CHANNEL_SELF, perms);
-    float temperature = board.getMCUTemperature();
+    float temperature = includeMcuTemperature() ? board.getMCUTemperature() : NAN;
     if (!isnan(temperature)) {   // Supported boards with built-in temperature sensor. ESP32-C3 may return NAN
       telemetry.addTemperature(TELEM_CHANNEL_SELF, temperature);    // Built-in MCU Temperature
     }
@@ -729,7 +729,7 @@ void SensorMesh::onPeerDataRecv(mesh::Packet* packet, uint8_t type, int sender_i
     } else {
       MESH_DEBUG_PRINTLN("onPeerDataRecv: possible replay attack detected");
     }
-  } else if (type == PAYLOAD_TYPE_TXT_MSG && len > 5 && from->isAdmin()) {   // a CLI command
+  } else if (type == PAYLOAD_TYPE_TXT_MSG && len > 5) {   // plain text from any logged-in client; CLI from admins only
     uint32_t sender_timestamp;
     memcpy(&sender_timestamp, data, 4);  // timestamp (by sender's RTC clock - which could be wrong)
     uint8_t flags = (data[4] >> 2);   // message attempt number, and other flags
@@ -741,6 +741,9 @@ void SensorMesh::onPeerDataRecv(mesh::Packet* packet, uint8_t type, int sender_i
       MESH_DEBUG_PRINTLN("onPeerDataRecv: text is our own CLI reply");
     } else if (sender_timestamp > from->last_timestamp) {  // prevent replay attacks
       if (flags == TXT_TYPE_PLAIN) {
+        from->last_timestamp = sender_timestamp;
+        from->last_activity = getRTCClock()->getCurrentTime();
+        data[len] = 0;   // make a C string
         bool handled = handleIncomingMsg(*from, sender_timestamp, &data[5], flags, len - 5);
         if (handled) { // if msg was handled then send an ack
           uint32_t ack_hash;    // calc truncated hash of the message timestamp + text + sender pub_key, to prove to sender that we got it
@@ -755,7 +758,7 @@ void SensorMesh::onPeerDataRecv(mesh::Packet* packet, uint8_t type, int sender_i
             sendAckTo(*from, ack_hash, packet->getPathHashSize());
           }
         }
-      } else if (flags == TXT_TYPE_CLI_DATA || flags == TXT_TYPE_CLI_COMMAND) {
+      } else if ((flags == TXT_TYPE_CLI_DATA || flags == TXT_TYPE_CLI_COMMAND) && from->isAdmin()) {
         from->last_timestamp = sender_timestamp;
         from->last_activity = getRTCClock()->getCurrentTime();
 
@@ -795,6 +798,34 @@ void SensorMesh::onPeerDataRecv(mesh::Packet* packet, uint8_t type, int sender_i
       MESH_DEBUG_PRINTLN("onPeerDataRecv: possible replay attack detected");
     }
   }
+}
+
+void SensorMesh::sendTextToClient(ClientInfo& to, const char* text, uint32_t delay_millis) {
+  uint8_t temp[5 + 160];
+  int text_len = strnlen(text, 150);
+  uint32_t timestamp = getRTCClock()->getCurrentTimeUnique();
+  memcpy(temp, &timestamp, 4);
+  temp[4] = (TXT_TYPE_PLAIN << 2);
+  memcpy(&temp[5], text, text_len);
+  auto pkt = createDatagram(PAYLOAD_TYPE_TXT_MSG, to.id, to.shared_secret, temp, 5 + text_len);
+  if (!pkt) return;
+  if (to.out_path_len == OUT_PATH_UNKNOWN) {
+    sendFloodScoped(default_scope, pkt, delay_millis, _prefs.path_hash_mode + 1);
+  } else {
+    sendDirect(pkt, to.out_path, to.out_path_len, delay_millis);
+  }
+}
+
+void SensorMesh::sendGroupText(const mesh::GroupChannel& channel, const char* text, uint32_t delay_millis) {
+  uint8_t temp[5 + 160 + 32];
+  uint32_t timestamp = getRTCClock()->getCurrentTimeUnique();
+  memcpy(temp, &timestamp, 4);
+  temp[4] = 0;   // TXT_TYPE_PLAIN
+  int n = snprintf((char *) &temp[5], 160, "%s: %s", _prefs.node_name, text);   // "<sender>: <msg>", like the apps
+  if (n < 0) return;
+  if (n > 150) n = 150;
+  auto pkt = createGroupDatagram(PAYLOAD_TYPE_GRP_TXT, channel, temp, 5 + n);
+  if (pkt) sendFloodScoped(default_scope, pkt, delay_millis, _prefs.path_hash_mode + 1);
 }
 
 bool SensorMesh::handleIncomingMsg(ClientInfo& from, uint32_t timestamp, uint8_t* data, uint8_t flags, size_t len) {
@@ -1132,7 +1163,7 @@ void SensorMesh::loop() {
     sensors.querySensors(0xFF, telemetry);  // allow all telemetry permissions
     addExtraTelemetry(0xFF, telemetry);
   	// This MCU temperature will be overridden by external sensors (if any)
-    float temperature = board.getMCUTemperature();
+    float temperature = includeMcuTemperature() ? board.getMCUTemperature() : NAN;
     if (!isnan(temperature)) {   // Supported boards with built-in temperature sensor. ESP32-C3 may return NAN
       telemetry.addTemperature(TELEM_CHANNEL_SELF, temperature);    // Built-in MCU Temperature
     }

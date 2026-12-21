@@ -118,6 +118,9 @@ protected:
   virtual int querySeriesData(uint32_t start_secs_ago, uint32_t end_secs_ago, MinMaxAvg dest[], int max_num) = 0;  // for app to implement
   virtual bool handleCustomCommand(uint32_t sender_timestamp, char* command, char* reply) { return false; }
   virtual void addExtraTelemetry(uint8_t requester_permissions, CayenneLPP& telemetry) { }   // gateway hook
+  virtual bool includeMcuTemperature() { return true; }
+  void sendTextToClient(ClientInfo& to, const char* text, uint32_t delay_millis);          // plain DM
+  void sendGroupText(const mesh::GroupChannel& channel, const char* text, uint32_t delay_millis);   // channel msg
 
   // Mesh overrides
   float getAirtimeBudgetFactor() const override;

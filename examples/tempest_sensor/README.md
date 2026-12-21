@@ -45,19 +45,38 @@ radio settings and a one-line Tempest reading. It turns off after 60 s; press
 
 ## Telemetry layout (Cayenne LPP)
 
-Channel 1 is the node itself (battery, MCU temp), as in stock firmware.
-Tempest uses 5 channels from a base you choose (default **10**):
+Channel 1 is the node itself (battery). The ESP32 chip temperature is left out
+because Wi-Fi makes it run hot and it reads like a weather value.
+Tempest uses 7 channels from a base you choose (default **10**), one "thing" per
+channel so the unlabeled value in each is easy to identify:
 
 | Ch | Values |
 |----|--------|
-| T   | temperature °C, humidity, pressure hPa (sea level if elevation set), wind direction, Tempest battery V, wind average (analog, your units) |
-| T+1 | wind gust (analog) |
-| T+2 | rain since local midnight (analog, in or mm) |
-| T+3 | UV index (analog), illuminance lux (generic) |
-| T+4 | lightning strikes in last hour (generic), last strike km (analog, only if strikes > 0) |
+| T   | Air: temperature °C, humidity, pressure hPa (sea level if elevation set) |
+| T+1 | Wind: direction + average speed (analog, your units) |
+| T+2 | Gust (analog) |
+| T+3 | Rain since local midnight (analog, in or mm) |
+| T+4 | UV index (analog) + illuminance lux (generic) |
+| T+5 | Lightning strikes in last hour (generic) + last strike km (analog, only if > 0) |
+| T+6 | Tempest battery (voltage) |
 
-Wind and rain go out as LPP "analog input" because Cayenne has no wind or rain
-types. Analog values have 0.01 resolution and a ±327 range.
+Cayenne has no wind or rain types, so those go out as LPP "analog input".
+Analog values have 0.01 resolution and a ±327 range.
+
+## Weather replies (DM and channel)
+
+Telemetry can't carry labels, so the node also answers in plain English:
+
+> Coleman: 36°F, 96% RH, 29.78 inHg. Wind WSW 3 mph, gust 5. Rain 0.00 in. UV 0.1. No lightning.
+
+* **DM:** anyone logged in (admin or guest password) can send `wx` or `weather`.
+  Any other text gets a one-line help reply.
+* **Channel:** turn on "Reply on a channel" and give a `#hashtag` channel, `Public`,
+  or a channel name plus its 32-hex-char private key. `wx` gets every station on
+  the channel. `wx coleman` gets only stations whose location or node name
+  contains "coleman". Each station waits a random 2–8 s before answering, and
+  won't answer more often than the cooldown (default 30 s).
+* The trigger word, location name, and °F/°C and inHg/hPa are all on the web page.
 
 MQTT: up to 8 topic mappings, each with its own channel (default 20–27) and LPP
 type. Types: temperature, humidity, pressure, voltage, current, power, energy,

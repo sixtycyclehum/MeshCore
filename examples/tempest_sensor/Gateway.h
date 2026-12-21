@@ -60,7 +60,7 @@ struct GatewayConfig {
   char tz[48];             // POSIX TZ string, used for NTP time and the midnight rain reset
   // Tempest
   uint8_t tempest_enabled;
-  uint8_t tempest_channel; // base LPP channel; uses this channel and the next 4
+  uint8_t tempest_channel; // base LPP channel; uses this channel and the next 6
   uint8_t wind_units;      // WindUnits
   uint8_t rain_units;      // RainUnits
   float   elevation_m;     // station elevation, for sea-level pressure (0 = report station pressure)
@@ -74,6 +74,16 @@ struct GatewayConfig {
   char     mqtt_pass[65];
   char     mqtt_client_id[33];
   MqttMap  maps[GW_MAX_MQTT_MAPS];
+  // ---- added in v2 of the layout; appended so older saved settings still load ----
+  char     location[32];       // shown in weather replies; blank = node name
+  uint8_t  temp_units;         // 0 = F, 1 = C
+  uint8_t  pressure_units;     // 0 = inHg, 1 = hPa
+  uint8_t  dm_enabled;         // reply to "wx" sent as a direct message
+  uint8_t  bot_enabled;        // reply to the trigger word on a group channel
+  char     bot_channel[32];    // "#weather", "Public", or any name when a key is given
+  char     bot_key_hex[33];    // 32 hex chars for a private channel; blank = derive (#hashtag / Public)
+  char     bot_trigger[16];    // default "wx"
+  uint16_t bot_cooldown_s;     // min seconds between channel replies
 };
 
 struct TempestData {
@@ -126,6 +136,9 @@ public:
   // short lines for the OLED
   void displayLines(char* wifi, char* ip, char* wx, size_t sz);
   uint8_t tempestChannel() const { return _cfg.tempest_channel; }
+  const GatewayConfig& config() const { return _cfg; }   // read-only; changes go through save + reboot
+  bool weatherText(char* out, size_t sz);                // "Coleman: 36°F, 97% RH, ..." (false if no data)
+  const char* locationName() const;
 
   // helpers shared with the web UI
   float windToUnits(float ms) const;

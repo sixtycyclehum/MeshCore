@@ -227,20 +227,19 @@ void Gateway::addTelemetry(uint8_t perms, CayenneLPP& lpp) {
   if (!allowed) return;
 
   if (t_ok) {
-    lpp.addTemperature(T, t.temp_c);
+    // one "thing" per channel, so the lone unlabeled value in each is obvious
+    lpp.addTemperature(T, t.temp_c);                                                     // air
     lpp.addRelativeHumidity(T, t.humidity);
     lpp.addBarometricPressure(T, seaLevelPressure(t.station_pressure_mb, t.temp_c));
-    lpp.addDirection(T, t.wind_dir_deg);
-    lpp.addVoltage(T, t.battery_v);
-    lpp.addAnalogInput(T, windToUnits(t.wind_avg_ms));          // wind average
-    lpp.addAnalogInput(T + 1, windToUnits(t.wind_gust_ms));     // wind gust
-    lpp.addAnalogInput(T + 2, rainToUnits(t.rain_today_mm));    // rain since local midnight
-    lpp.addAnalogInput(T + 3, t.uv);                            // UV index
-    lpp.addGenericSensor(T + 3, t.lux);                         // illuminance, lux (can exceed 65535)
-    lpp.addGenericSensor(T + 4, t.strikes_last_hour);           // lightning strikes, last 60 min
-    if (t.strikes_last_hour > 0) {
-      lpp.addAnalogInput(T + 4, t.last_strike_km);              // last strike distance, km
-    }
+    lpp.addDirection(T + 1, t.wind_dir_deg);                                             // wind
+    lpp.addAnalogInput(T + 1, windToUnits(t.wind_avg_ms));
+    lpp.addAnalogInput(T + 2, windToUnits(t.wind_gust_ms));                              // gust
+    lpp.addAnalogInput(T + 3, rainToUnits(t.rain_today_mm));                             // rain today
+    lpp.addAnalogInput(T + 4, t.uv);                                                     // sun: UV + lux
+    lpp.addGenericSensor(T + 4, t.lux);
+    lpp.addGenericSensor(T + 5, t.strikes_last_hour);                                    // lightning
+    if (t.strikes_last_hour > 0) lpp.addAnalogInput(T + 5, t.last_strike_km);
+    lpp.addVoltage(T + 6, t.battery_v);                                                  // Tempest battery
   }
 
   if (mqtt_on) {
@@ -284,6 +283,13 @@ void Gateway::setDefaults() {
   uint8_t m4, m5;
   macTail(m4, m5);
   snprintf(_cfg.mqtt_client_id, sizeof(_cfg.mqtt_client_id), "meshcore-tempest-%02x%02x", m4, m5);
+  _cfg.temp_units = 0;
+  _cfg.pressure_units = 0;
+  _cfg.dm_enabled = 1;
+  _cfg.bot_enabled = 0;
+  copyStr(_cfg.bot_channel, sizeof(_cfg.bot_channel), "#weather");
+  copyStr(_cfg.bot_trigger, sizeof(_cfg.bot_trigger), "wx");
+  _cfg.bot_cooldown_s = 30;
   for (int i = 0; i < GW_MAX_MQTT_MAPS; i++) {
     _cfg.maps[i].channel = 20 + i;
     _cfg.maps[i].type = MAP_ANALOG;
@@ -292,16 +298,23 @@ void Gateway::setDefaults() {
 }
 
 void Gateway::loadConfig() {
+  // Start from defaults, then lay the saved bytes over them. Newer fields are
+  // appended to the struct, so settings saved by older firmware still load.
+  setDefaults();
   Preferences p;
   p.begin("tempestgw", true);
   size_t n = p.getBytesLength("cfg");
-  bool ok = false;
-  if (n == sizeof(_cfg)) {
-    p.getBytes("cfg", &_cfg, sizeof(_cfg));
-    ok = _cfg.version == GW_CONFIG_VERSION;
+  if (n >= sizeof(uint16_t) && n <= sizeof(_cfg)) {
+    uint8_t* buf = (uint8_t*) malloc(n);
+    if (buf) {
+      p.getBytes("cfg", buf, n);
+      uint16_t ver;
+      memcpy(&ver, buf, sizeof(ver));
+      if (ver == GW_CONFIG_VERSION) memcpy(&_cfg, buf, n);
+      free(buf);
+    }
   }
   p.end();
-  if (!ok) setDefaults();
 }
 
 void Gateway::saveConfig() {
@@ -330,6 +343,15 @@ String Gateway::configJson() {
   d["mqtt_user"] = _cfg.mqtt_user;
   d["mqtt_pass_set"] = _cfg.mqtt_pass[0] != 0;
   d["mqtt_client_id"] = _cfg.mqtt_client_id;
+  d["location"] = _cfg.location;
+  d["temp_units"] = _cfg.temp_units;
+  d["pressure_units"] = _cfg.pressure_units;
+  d["dm_enabled"] = (bool)_cfg.dm_enabled;
+  d["bot_enabled"] = (bool)_cfg.bot_enabled;
+  d["bot_channel"] = _cfg.bot_channel;
+  d["bot_key_hex"] = _cfg.bot_key_hex;
+  d["bot_trigger"] = _cfg.bot_trigger;
+  d["bot_cooldown_s"] = _cfg.bot_cooldown_s;
   JsonArray a = d["maps"].to<JsonArray>();
   for (int i = 0; i < GW_MAX_MQTT_MAPS; i++) {
     const MqttMap& m = _cfg.maps[i];
@@ -367,7 +389,7 @@ bool Gateway::applyConfigJson(const char* body, size_t len, String& err) {
   if (!d["tempest_enabled"].isNull()) c.tempest_enabled = d["tempest_enabled"].as<bool>();
   if (!d["tempest_channel"].isNull()) {
     int ch = d["tempest_channel"].as<int>();
-    if (ch < 2 || ch > 250) { err = "Tempest channel must be 2-250 (it uses 5 channels)"; return false; }
+    if (ch < 2 || ch > 248) { err = "Tempest channel must be 2-248 (it uses 7 channels)"; return false; }
     c.tempest_channel = ch;
   }
   if (!d["wind_units"].isNull()) c.wind_units = constrain(d["wind_units"].as<int>(), 0, 3);
@@ -385,6 +407,29 @@ bool Gateway::applyConfigJson(const char* body, size_t len, String& err) {
   if (d["mqtt_client_id"].is<const char*>() && strlen(d["mqtt_client_id"].as<const char*>()) > 0)
     copyStr(c.mqtt_client_id, sizeof(c.mqtt_client_id), d["mqtt_client_id"]);
 
+  if (d["location"].is<const char*>()) copyStr(c.location, sizeof(c.location), d["location"]);
+  if (!d["temp_units"].isNull()) c.temp_units = constrain(d["temp_units"].as<int>(), 0, 1);
+  if (!d["pressure_units"].isNull()) c.pressure_units = constrain(d["pressure_units"].as<int>(), 0, 1);
+  if (!d["dm_enabled"].isNull()) c.dm_enabled = d["dm_enabled"].as<bool>();
+  if (!d["bot_enabled"].isNull()) c.bot_enabled = d["bot_enabled"].as<bool>();
+  if (d["bot_channel"].is<const char*>()) copyStr(c.bot_channel, sizeof(c.bot_channel), d["bot_channel"]);
+  if (d["bot_key_hex"].is<const char*>()) {
+    const char* k = d["bot_key_hex"];
+    size_t kl = strlen(k);
+    bool hex = kl == 32;
+    for (size_t i = 0; hex && i < kl; i++) hex = isxdigit((unsigned char)k[i]);
+    if (kl != 0 && !hex) { err = "Channel key must be 32 hex characters (or blank)"; return false; }
+    copyStr(c.bot_key_hex, sizeof(c.bot_key_hex), k);
+  }
+  if (c.bot_enabled && c.bot_key_hex[0] == 0 && c.bot_channel[0] != '#' && strcasecmp(c.bot_channel, "public") != 0) {
+    err = "Channel must be a #hashtag, Public, or have a key"; return false;
+  }
+  if (d["bot_trigger"].is<const char*>()) {
+    copyStr(c.bot_trigger, sizeof(c.bot_trigger), d["bot_trigger"]);
+    if (c.bot_trigger[0] == 0) copyStr(c.bot_trigger, sizeof(c.bot_trigger), "wx");
+  }
+  if (!d["bot_cooldown_s"].isNull()) c.bot_cooldown_s = constrain(d["bot_cooldown_s"].as<int>(), 0, 3600);
+
   if (d["maps"].is<JsonArrayConst>()) {
     JsonArrayConst a = d["maps"];
     for (int i = 0; i < GW_MAX_MQTT_MAPS; i++) {
@@ -398,7 +443,7 @@ bool Gateway::applyConfigJson(const char* body, size_t len, String& err) {
       m.type = t < 0 ? MAP_ANALOG : t;
       int ch = o["channel"] | (20 + i);
       if (m.enabled && (ch < 2 || ch > 255)) { err = "MQTT channel must be 2-255"; return false; }
-      if (m.enabled && c.tempest_enabled && ch >= c.tempest_channel && ch <= c.tempest_channel + 4) {
+      if (m.enabled && c.tempest_enabled && ch >= c.tempest_channel && ch <= c.tempest_channel + 6) {
         err = "MQTT channel " + String(ch) + " overlaps the Tempest channels"; return false;
       }
       if (m.enabled && m.topic[0] == 0) { err = "MQTT row " + String(i + 1) + " needs a topic"; return false; }
@@ -663,6 +708,7 @@ void Gateway::taskLoop() {
 String Gateway::statusJson() {
   JsonDocument d;
   d["node"] = nodeName();
+  d["location"] = locationName();
   d["uptime_s"] = millis() / 1000;
   d["heap"] = ESP.getFreeHeap();
   JsonObject w = d["wifi"].to<JsonObject>();
@@ -742,14 +788,37 @@ static const char* compass(float deg) {
   return pts[i];
 }
 
+const char* Gateway::locationName() const {
+  return _cfg.location[0] ? _cfg.location : nodeName();
+}
+
+bool Gateway::weatherText(char* out, size_t sz) {
+  TempestData t;
+  if (!getTempest(t)) {
+    snprintf(out, sz, "%s: no recent weather data", locationName());
+    return false;
+  }
+  char temp[16], pres[20], wind[40], rain[24], ltng[40];
+  if (_cfg.temp_units == 1) snprintf(temp, sizeof(temp), "%.1f\xC2\xB0" "C", t.temp_c);
+  else                      snprintf(temp, sizeof(temp), "%.0f\xC2\xB0" "F", t.temp_c * 9.0f / 5.0f + 32.0f);
+  float p = seaLevelPressure(t.station_pressure_mb, t.temp_c);
+  if (_cfg.pressure_units == 1) snprintf(pres, sizeof(pres), "%.0f hPa", p);
+  else                          snprintf(pres, sizeof(pres), "%.2f inHg", p * 0.02953f);
+  float avg = windToUnits(t.wind_avg_ms), gust = windToUnits(t.wind_gust_ms);
+  if (avg < 0.5f && gust < 0.5f) snprintf(wind, sizeof(wind), "Wind calm");
+  else snprintf(wind, sizeof(wind), "Wind %s %.0f %s, gust %.0f", compass(t.wind_dir_deg), avg, windUnitName(), gust);
+  if (_cfg.rain_units == RAIN_MM) snprintf(rain, sizeof(rain), "Rain %.1f mm", t.rain_today_mm);
+  else                            snprintf(rain, sizeof(rain), "Rain %.2f in", rainToUnits(t.rain_today_mm));
+  if (t.strikes_last_hour == 0) snprintf(ltng, sizeof(ltng), "No lightning");
+  else snprintf(ltng, sizeof(ltng), "Lightning %u/hr, %.0f km", t.strikes_last_hour, t.last_strike_km);
+  snprintf(out, sz, "%s: %s, %.0f%% RH, %s. %s. %s. UV %.1f. %s.",
+           locationName(), temp, t.humidity, pres, wind, rain, t.uv, ltng);
+  return true;
+}
+
 bool Gateway::handleCommand(char* cmd, char* reply) {
   if (strcmp(cmd, "wx") == 0) {
-    TempestData t;
-    if (!getTempest(t)) { strcpy(reply, "No recent Tempest data"); return true; }
-    snprintf(reply, 160, "%.1fF %.0f%% %.1fhPa wind %.0f G%.0f%s %s rain %.2f%s UV%.1f",
-      t.temp_c * 9.0f / 5.0f + 32.0f, t.humidity, seaLevelPressure(t.station_pressure_mb, t.temp_c),
-      windToUnits(t.wind_avg_ms), windToUnits(t.wind_gust_ms), windUnitName(), compass(t.wind_dir_deg),
-      rainToUnits(t.rain_today_mm), rainUnitName(), t.uv);
+    weatherText(reply, 160);
     return true;
   }
   if (strcmp(cmd, "wifi") == 0 || strcmp(cmd, "wifi status") == 0) {

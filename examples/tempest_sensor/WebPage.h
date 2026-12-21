@@ -82,7 +82,7 @@ footer{font-size:12px;color:var(--mute);text-align:center;margin:8px 0 24px}a{co
 
 <section><h2>Tempest</h2><div class="form">
 <div class="chk"><input type="checkbox" name="tempest_enabled" id="te"><label for="te" style="margin:0;color:var(--ink)">Listen for Tempest UDP</label></div>
-<div><label>Base LPP channel (uses 5)</label><input name="tempest_channel" type="number" min="2" max="250"></div>
+<div><label>Base LPP channel (uses 7)</label><input name="tempest_channel" type="number" min="2" max="250"></div>
 <div><label>Wind units</label><select name="wind_units"><option value="0">mph</option><option value="1">m/s</option><option value="2">km/h</option><option value="3">knots</option></select></div>
 <div><label>Rain units</label><select name="rain_units"><option value="0">inches</option><option value="1">mm</option></select></div>
 <div><label>Station elevation, m (0 = station pressure)</label><input name="elevation_m" type="number" step="0.1"></div>
@@ -90,6 +90,19 @@ footer{font-size:12px;color:var(--mute);text-align:center;margin:8px 0 24px}a{co
 <div class="chk"><input type="checkbox" name="guest_access" id="ga"><label for="ga" style="margin:0;color:var(--ink)">Guests get weather/MQTT values</label></div>
 </div>
 <p class="note" id="chmap"></p></section>
+
+<section><h2>Weather replies</h2><div class="form">
+<div><label>Location name (starts each reply)</label><input name="location" maxlength="31" placeholder="node name"></div>
+<div><label>Temperature</label><select name="temp_units"><option value="0">°F</option><option value="1">°C</option></select></div>
+<div><label>Pressure</label><select name="pressure_units"><option value="0">inHg</option><option value="1">hPa</option></select></div>
+<div><label>Trigger word</label><input name="bot_trigger" maxlength="15"></div>
+<div class="chk"><input type="checkbox" name="dm_enabled" id="dme"><label for="dme" style="margin:0;color:var(--ink)">Reply to direct messages</label></div>
+<div class="chk"><input type="checkbox" name="bot_enabled" id="be"><label for="be" style="margin:0;color:var(--ink)">Reply on a channel</label></div>
+<div><label>Channel (#hashtag or Public)</label><input name="bot_channel" maxlength="31"></div>
+<div><label>Private channel key (32 hex, optional)</label><input name="bot_key_hex" maxlength="32" placeholder="blank for #hashtag / Public"></div>
+<div><label>Min seconds between channel replies</label><input name="bot_cooldown_s" type="number" min="0" max="3600"></div>
+</div>
+<p class="note" id="wxprev">Anyone logged in can DM the trigger word. On the channel, "<b>wx</b>" gets every station; "<b>wx coleman</b>" gets only stations whose location or name contains "coleman". Each station waits a random 2–8 s before answering, so several can share a channel.</p></section>
 
 <section><h2>MQTT broker</h2><div class="form">
 <div class="chk"><input type="checkbox" name="mqtt_enabled" id="me"><label for="me" style="margin:0;color:var(--ink)">Enable MQTT</label></div>
@@ -130,7 +143,7 @@ async function status(){
   tile('UV',fmt(t.uv,1),'')+tile('Light',Math.round(t.lux||0).toLocaleString(),'lux',fmt(t.solar_wm2,0)+' W/m²')+
   tile('Lightning',t.strikes_hour,'/hr',t.strikes_hour?fmt(t.last_strike_km,0)+' km last':'')+tile('Tempest batt',fmt(t.battery_v,2),'V');
   }
- $('#wxnote').textContent=(t.temp_c!=null?`Last report ${age(t.age_s)} ago · LPP channels ${t.channel}–${t.channel+4} · `:'')+
+ $('#wxnote').textContent=(t.temp_c!=null?`Last report ${age(t.age_s)} ago · LPP channels ${t.channel}–${t.channel+6} · `:'')+
   (t.udp_packets?`${t.udp_packets} UDP packets heard, last "${t.udp_last_type}" from ${t.udp_last_from}`:'No Tempest UDP packets heard yet (port 50222). The hub must be on the same network/VLAN.');
  $('#mqv').innerHTML=(m.values||[]).map(v=>`<tr><td>${esc(v.topic)}</td><td>${esc(v.key)}</td><td>${v.type}</td><td>${v.channel}</td><td>${v.value==null?'–':fmt(v.value,2)}</td><td class="${v.fresh===false?'err':''}">${age(v.age_s)}</td></tr>`).join('')||'<tr><td colspan="6" class="c">No mappings enabled</td></tr>';
  }catch(e){pill($('#wifi'),'Offline?',false)}
@@ -140,7 +153,7 @@ function mapRow(m,i){return `<tr><td class="n">${i+1}</td><td><input type="check
 <td><select data-k="type">${types.map(t=>`<option ${t==m.type?'selected':''}>${t}</option>`).join('')}</select></td>
 <td><input data-k="channel" type="number" min="2" max="255" value="${m.channel}"></td>
 <td><input data-k="scale" type="number" step="any" value="${m.scale}"></td><td><input data-k="offset" type="number" step="any" value="${m.offset}"></td></tr>`}
-function chmap(){const c=+f.tempest_channel.value;$('#chmap').innerHTML=`Ch ${c}: temp, humidity, pressure, wind dir, Tempest battery, wind avg (analog) · ${c+1}: gust · ${c+2}: rain today · ${c+3}: UV (analog) + lux (generic) · ${c+4}: strikes/hr (generic) + last strike km`}
+function chmap(){const c=+f.tempest_channel.value;$('#chmap').innerHTML=`Ch ${c}: air (temp, humidity, pressure) · ${c+1}: wind (direction + avg speed) · ${c+2}: gust · ${c+3}: rain today · ${c+4}: UV + lux · ${c+5}: lightning count (+ km) · ${c+6}: Tempest battery`}
 async function load(){
  const r=await fetch('/api/config');cfg=await r.json();types=cfg.types;
  for(const el of f.elements){if(!el.name||!(el.name in cfg))continue;
@@ -151,7 +164,7 @@ async function load(){
 f.tempest_channel.addEventListener('input',chmap);
 f.addEventListener('submit',async e=>{e.preventDefault();const b={};
  for(const el of f.elements){if(!el.name)continue;
-  b[el.name]=el.type=='checkbox'?el.checked:el.type=='number'?Number(el.value):el.value;}
+  b[el.name]=el.type=='checkbox'?el.checked:(el.type=='number'||(el.tagName=='SELECT'&&/^-?\d+$/.test(el.value)))?Number(el.value):el.value;}
  b.maps=[...document.querySelectorAll('#maps tr')].map(tr=>{const o={};
   tr.querySelectorAll('[data-k]').forEach(el=>{o[el.dataset.k]=el.type=='checkbox'?el.checked:el.type=='number'?Number(el.value):el.value});return o});
  const m=$('#msg');m.className='';m.textContent='Saving…';

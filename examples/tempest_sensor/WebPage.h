@@ -49,9 +49,10 @@ footer{font-size:12px;color:var(--mute);text-align:center;margin:8px 0 24px}a{co
 <form id="mf">
 <section><h2>Mesh node</h2><div class="form">
 <div><label>Node name</label><input name="name" maxlength="31"></div>
+<div><label>Radio preset</label><select id="preset"><option value="">Custom</option></select></div>
 <div><label>Frequency, MHz</label><input name="freq" type="number" step="0.001"></div>
-<div><label>Bandwidth, kHz</label><select name="bw"><option>62.5</option><option>125</option><option>250</option><option>500</option></select></div>
-<div><label>Spreading factor</label><select name="sf"><option>7</option><option>8</option><option>9</option><option>10</option><option>11</option><option>12</option></select></div>
+<div><label>Bandwidth, kHz</label><select name="bw"><option>7.8</option><option>10.4</option><option>15.6</option><option>20.8</option><option>31.25</option><option>41.7</option><option>62.5</option><option>125</option><option>250</option><option>500</option></select></div>
+<div><label>Spreading factor</label><select name="sf"><option>5</option><option>6</option><option>7</option><option>8</option><option>9</option><option>10</option><option>11</option><option>12</option></select></div>
 <div><label>Coding rate (4/x)</label><select name="cr"><option>5</option><option>6</option><option>7</option><option>8</option></select></div>
 <div><label>TX power, dBm</label><input name="tx" type="number" min="-9" max="22"></div>
 <div><label>Latitude</label><input name="lat" type="number" step="0.000001"></div>
@@ -175,11 +176,27 @@ $('#ci').addEventListener('keydown',e=>{if(e.key=='ArrowUp'&&hi>0){$('#ci').valu
 document.querySelectorAll('[data-c]').forEach(b=>b.onclick=async()=>{const c=b.dataset.c;
  if(c=='reboot'&&!confirm('Reboot the node?'))return;conAdd('c','> '+c);conAdd('r',await runCli(c))});
 const mf=$('#mf');
+// same list as the MeshCore app (api.meshcore.nz config): name, MHz, kHz, SF, CR
+const PRESETS=[['USA',910.525,62.5,7,5],['USA - Southern California',927.875,62.5,7,5],['Canada',910.525,62.5,7,5],['Costa Rica',910.525,125,11,5],
+['Australia',915.8,250,10,5],['Australia (Narrow)',916.575,62.5,7,7],['Australia (Mid)',915.075,125,9,5],['Australia: SA, WA',923.125,62.5,8,8],['Australia: QLD',923.125,62.5,8,5],
+['Brazil',923.125,62.5,8,8],['EU/UK (Narrow)',869.618,62.5,8,8],['EU/UK (Deprecated)',869.525,250,11,5],['Czech Republic (Narrow)',869.432,62.5,7,5],
+['EU 433MHz (Long Range)',433.65,250,11,5],['EU 433MHz (Narrow)',433.65,62.5,8,8],['Hungary',869.618,62.5,7,5],['Netherlands',869.618,62.5,7,5],['Netherlands (Limburg)',869.618,62.5,8,8],
+['New Zealand (Narrow)',917.375,62.5,7,5],['New Zealand (Gisborne)',917.375,250,11,5],['Portugal 433',433.375,62.5,9,6],['Portugal 868',869.618,62.5,7,6],
+['Slovakia',869.618,62.5,7,5],['Switzerland',869.618,62.5,8,8],['Thailand',921,62.5,7,5],['Vietnam (Narrow)',920.25,62.5,8,5],['Vietnam (Deprecated)',920.25,250,11,5]];
+const ps=$('#preset');PRESETS.forEach((p,i)=>{const o=document.createElement('option');o.value=i;o.textContent=`${p[0]}  (${p[1].toFixed(3)} · ${p[2]} · SF${p[3]} · CR${p[4]})`;ps.appendChild(o)});
+function setSel(el,v){for(const o of el.options)if(+o.text==+v){el.value=o.value;return}}
+function matchPreset(){const f=+mf.freq.value,b=+mf.bw.value,sf=+mf.sf.value,cr=+mf.cr.value;
+ const pref=['USA','EU/UK (Narrow)'];   // when several presets share values, show the common one
+ let hit=-1;PRESETS.forEach((p,i)=>{if(Math.abs(p[1]-f)<0.0005&&p[2]==b&&p[3]==sf&&p[4]==cr&&(hit<0||pref.includes(p[0])))hit=i});
+ ps.value=hit<0?'':String(hit);}
+ps.addEventListener('change',()=>{if(ps.value==='')return;const p=PRESETS[+ps.value];
+ mf.freq.value=p[1].toFixed(3);setSel(mf.bw,p[2]);setSel(mf.sf,p[3]);setSel(mf.cr,p[4]);});
+['freq','bw','sf','cr'].forEach(n=>mf[n].addEventListener('input',matchPreset));
 async function loadMesh(){const m=await (await fetch('/api/mesh')).json();
  for(const el of mf.elements){if(!el.name||!(el.name in m))continue;
   if(el.tagName=='SELECT'){const v=String(+m[el.name]);for(const o of el.options)if(+o.text==+v)el.value=o.value}
   else el.value=el.name=='freq'?Number(m.freq).toFixed(3):m[el.name];}
- mf.admin_password.value='';}
+ mf.admin_password.value='';matchPreset();}
 mf.addEventListener('submit',async e=>{e.preventDefault();const b={};
  for(const el of mf.elements){if(!el.name)continue;b[el.name]=(el.type=='number'||el.tagName=='SELECT')?Number(el.value):el.value}
  const m=$('#mmsg');m.className='';m.textContent='Applying…';

@@ -3,6 +3,7 @@
 #include "Bots.h"
 #include "Commands.h"
 #include "Entities.h"
+#include "HomeAssistant.h"
 #include "Mqtt.h"
 #include "Net.h"
 #include "Pins.h"
@@ -40,6 +41,7 @@ void Gateway::begin(NodePrefs* prefs) {
   botsBegin();
   net.begin();
   webBegin();
+  ha.begin();
 
   // network work lives on core 0, away from the mesh loop on core 1
   xTaskCreatePinnedToCore(gatewayTask, "gateway", 8192, this, 1, NULL, 0);
@@ -81,6 +83,10 @@ String Gateway::statusJson() {
     strftime(lt, sizeof(lt), "%a %b %e %l:%M %p %Z", &tmv);
     d["local_time"] = lt;
   }
+  JsonObject h = d["ha"].to<JsonObject>();
+  h["enabled"] = (bool)gw_cfg.ha_enabled;
+  h["connected"] = ha.connected();
+  h["status"] = ha.status();
   JsonObject m = d["mqtt"].to<JsonObject>();
   m["enabled"] = (bool)gw_cfg.mqtt_enabled;
   m["connected"] = mqttc.connected();
@@ -108,6 +114,11 @@ static const char* mqttErrorText(int e) {
 bool Gateway::handleCommand(char* cmd, char* reply) {
   if (strcmp(cmd, "ver") == 0) {   // answer before MeshCore's own 'ver' so both versions show
     snprintf(reply, 160, "Sensor gateway v%s (MeshCore %s, %s)", GATEWAY_VERSION, FIRMWARE_VERSION, FIRMWARE_BUILD_DATE);
+    return true;
+  }
+  if (strcmp(cmd, "ha") == 0) {
+    if (!gw_cfg.ha_enabled) strcpy(reply, "Home Assistant link is off");
+    else snprintf(reply, 160, "Home Assistant %s:%u - %s", gw_cfg.ha_host, gw_cfg.ha_port, ha.status());
     return true;
   }
   if (strcmp(cmd, "mqtt") == 0) {

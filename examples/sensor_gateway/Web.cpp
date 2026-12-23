@@ -3,6 +3,7 @@
 #include "Bots.h"
 #include "Entities.h"
 #include "Gateway.h"
+#include "HomeAssistant.h"
 
 #include <WiFi.h>
 #include <ArduinoJson.h>
@@ -95,6 +96,14 @@ void webBegin() {
   onJson("/api/bots",     botsJson);
   onJson("/api/people",   []() { return accessLog.peopleJson(); });
   onJson("/api/log",      []() { return accessLog.logJson(); });
+
+  // look through Home Assistant: POST {"q":"tree","kind":"control|read|"}, then GET until it isn't busy
+  onApply("/api/ha", [](const char* b, size_t, String& e) {
+    JsonDocument d;
+    if (deserializeJson(d, b)) { e = "bad JSON"; return false; }
+    return ha.search(d["q"] | "", d["kind"] | "", e);
+  }, false);
+  onJson("/api/ha", []() { return ha.searchJson(); });
 
   web->on("/api/entity", HTTP_GET, [](AsyncWebServerRequest* req) {
     if (!checkAuth(req)) return;

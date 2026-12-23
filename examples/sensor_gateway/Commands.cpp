@@ -1,5 +1,6 @@
 #include "Commands.h"
 #include "Gateway.h"
+#include "HomeAssistant.h"
 #include "Mqtt.h"
 #include "Pins.h"
 
@@ -11,6 +12,9 @@ Commands commands;
 #define ALREADY_WAIT_MS     1500UL    // it was in that state already: give it this long to object
 #define QUEUE_LIMIT_MS      3000UL    // not handed to the broker by then: give up, never send late
 #define BUTTON_TYPE(e)      ((e).type == ENT_BUTTON)
+
+static bool linkUp(uint8_t source) { return source == SRC_HA ? ha.connected() : mqttc.connected(); }
+static const char* notSent(uint8_t source) { return source == SRC_HA ? "NOT sent, Home Assistant is down" : "NOT sent, MQTT is down"; }
 
 static uint32_t requesterId(const Requester& r) {
   if (r.src == SRC_CHANNEL) return 0x100 + r.bot;
@@ -242,9 +246,9 @@ CmdResult Commands::set(const Requester& r, const ReplyTo& to, int idx, const ch
     return CMD_REPLY;
   }
 
-  if (!mqttc.connected()) {
+  if (!linkUp(e.source)) {
     accessLog.add(r, what, LOG_NOT_SENT);
-    snprintf(reply, sz, "%s: NOT sent, MQTT is down", e.name);
+    snprintf(reply, sz, "%s: %s", e.name, notSent(e.source));
     return CMD_REPLY;
   }
 
@@ -259,6 +263,7 @@ CmdResult Commands::set(const Requester& r, const ReplyTo& to, int idx, const ch
   memset(&j, 0, sizeof(j));
   j.ent = idx;
   j.timeout_s = e.timeout_s;
+  j.source = e.source;
   j.has_state = Entities::hasState(e) && !BUTTON_TYPE(e);
   j.is_number = is_number;
   j.number = num;
@@ -288,11 +293,11 @@ void Commands::finish(Job& j, LogResult res, const char* text) {   // lock held
   accessLog.update(j.log_id, res);
 }
 
-bool Commands::takePublish(int& job, char* topic, size_t tsz, char* payload, size_t psz) {
+bool Commands::takePublish(uint8_t source, int& job, char* topic, size_t tsz, char* payload, size_t psz) {
   GwLock l;
   for (int i = 0; i < 6; i++) {
     Job& j = _jobs[i];
-    if (j.state != JOB_QUEUED) continue;
+    if (j.state != JOB_QUEUED || j.source != source) continue;
     Entity e;
     EntityState s;
     if (!entities.get(j.ent, e, &s) || strcmp(e.keyword, j.keyword) != 0) { finish(j, LOG_NOT_SENT, "not sent"); continue; }
@@ -312,9 +317,21 @@ void Commands::published(int job, bool ok) {
   Job& j = _jobs[job];
   if (j.state != JOB_PUBLISHING) return;
   j.since = millis();
-  if (!ok) finish(j, LOG_NOT_SENT, "NOT sent, MQTT is down");
+  if (!ok) finish(j, LOG_NOT_SENT, notSent(j.source));
   else if (!j.has_state) finish(j, LOG_SENT, "sent");
   else j.state = JOB_SENT;
+}
+
+uint32_t Commands::ticket(int job) { GwLock l; return _jobs[job].log_id; }
+
+void Commands::refused(int job, uint32_t t, const char* why) {
+  GwLock l;
+  Job& j = _jobs[job];
+  if (j.log_id != t || (j.state != JOB_SENT && j.state != JOB_PUBLISHING)) return;
+  char m[80];
+  snprintf(m, sizeof(m), "Home Assistant refused: %s", why);
+  utf8Trim(m, sizeof(m) - 1);
+  finish(j, LOG_REFUSED, m);
 }
 
 void Commands::onState(int ent, const Entity& e, const EntityState& s) {
@@ -342,7 +359,7 @@ bool Commands::poll(Requester& r, ReplyTo& to, char* reply, size_t sz) {
     Job& j = _jobs[i];
     if (j.state == JOB_FREE) continue;
     uint32_t t = millis() - j.since;
-    if (j.state == JOB_QUEUED && t > QUEUE_LIMIT_MS) finish(j, LOG_NOT_SENT, "NOT sent, MQTT is down");
+    if (j.state == JOB_QUEUED && t > QUEUE_LIMIT_MS) finish(j, LOG_NOT_SENT, notSent(j.source));
     if (j.state == JOB_SENT) {
       char st[64];
       if (j.already && t > ALREADY_WAIT_MS) {

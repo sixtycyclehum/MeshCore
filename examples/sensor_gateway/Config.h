@@ -47,6 +47,12 @@ struct GatewayConfig {
   uint8_t  oled_page_s;        // seconds per entity page
   uint8_t  oled_scroll_min;    // minutes of cycling before blanking (0 = never blank)
   uint8_t  oled_dim;           // contrast while cycling, 1-255 (full brightness is 207)
+  // since 0.2.0: Home Assistant without MQTT
+  uint8_t  ha_enabled;
+  uint8_t  _pad;
+  uint16_t ha_port;
+  char     ha_host[64];
+  char     ha_token[256];
   // ---- append new fields below; saved settings are laid over the defaults ----
 };
 
@@ -66,6 +72,8 @@ void   configLoad();
 bool   configSave();
 String configJson();
 bool   configApply(const char* body, size_t len, String& err);   // validates + saves; caller restarts
+
+bool   haAddress(const char* s, GatewayConfig& c, String& err);
 
 // load `sz` bytes saved under `key`, over whatever defaults are already in `dest`
 bool   nvsOverlay(const char* key, void* dest, size_t sz);

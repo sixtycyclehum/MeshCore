@@ -123,6 +123,7 @@ static void setDefaults(GatewayConfig& c) {
   c.oled_page_s = 4;
   c.oled_scroll_min = 3;
   c.oled_dim = 40;
+  c.ha_port = 8123;
 }
 
 void configLoad() {
@@ -153,6 +154,9 @@ String configJson() {
   d["mqtt_client_id"] = c.mqtt_client_id;
   d["base_topic"] = c.base_topic;
   d["disc_prefix"] = c.disc_prefix;
+  d["ha_enabled"] = (bool)c.ha_enabled;
+  d["ha_token_set"] = c.ha_token[0] != 0;
+  d["ha_host"] = c.ha_host[0] ? String(c.ha_host) + ":" + c.ha_port : String("");
   d["dm_enabled"] = (bool)c.dm_enabled;
   d["rate_per_min"] = c.rate_per_min;
   d["oled_info_s"] = c.oled_info_s;
@@ -175,6 +179,23 @@ static void takeSecret(JsonDocument& d, const char* key, const char* clear_key, 
 static int takeInt(JsonDocument& d, const char* key, int cur, int lo, int hi) {
   if (d[key].isNull()) return cur;
   return constrain(d[key].as<int>(), lo, hi);
+}
+
+// "192.168.1.5", "192.168.1.5:8123" or the address copied from the browser
+bool haAddress(const char* s, GatewayConfig& c, String& err) {
+  while (*s == ' ') s++;
+  if (strncasecmp(s, "https://", 8) == 0) { err = "Use Home Assistant's local http:// address, like 192.168.1.5:8123"; return false; }
+  if (strncasecmp(s, "http://", 7) == 0) s += 7;
+  char t[80];
+  cleanText(t, sizeof(t), s);
+  t[strcspn(t, "/ ")] = 0;
+  char* p = strchr(t, ':');
+  int port = 8123;
+  if (p) { *p++ = 0; port = atoi(p); }
+  if (port < 1 || port > 65535 || strlen(t) >= sizeof(c.ha_host)) { err = "That address doesn't look right"; return false; }
+  copyStr(c.ha_host, sizeof(c.ha_host), t);
+  c.ha_port = port;
+  return true;
 }
 
 bool configApply(const char* body, size_t len, String& err) {
@@ -203,6 +224,14 @@ bool configApply(const char* body, size_t len, String& err) {
   c.oled_page_s = takeInt(d, "oled_page_s", c.oled_page_s, 1, 60);
   c.oled_scroll_min = takeInt(d, "oled_scroll_min", c.oled_scroll_min, 0, 240);
   c.oled_dim = takeInt(d, "oled_dim", c.oled_dim, 1, 255);
+
+  c.ha_enabled = takeInt(d, "ha_enabled", c.ha_enabled, 0, 1);
+  if (strlen(d["ha_token"] | "") >= sizeof(c.ha_token)) { err = "That token is too long to be a Home Assistant token"; return false; }
+  char tok[sizeof(c.ha_token)];
+  cleanText(tok, sizeof(tok), d["ha_token"] | "");
+  if (tok[0]) copyStr(c.ha_token, sizeof(c.ha_token), tok);
+  if (d["ha_host"].is<const char*>() && !haAddress(d["ha_host"], c, err)) return false;
+  if (c.ha_enabled && (!c.ha_host[0] || !c.ha_token[0])) { err = "Home Assistant needs an address and a token"; return false; }
 
   size_t bl = strlen(c.base_topic);
   while (bl > 0 && c.base_topic[bl - 1] == '/') c.base_topic[--bl] = 0;

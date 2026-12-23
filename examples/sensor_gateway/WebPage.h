@@ -33,6 +33,7 @@ button.ghost{background:transparent;color:var(--acc)}
 .bar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:12px}
 #msg{font-size:14px}.err{color:var(--bad)}.okm{color:var(--ok)}
 .says td:first-child{width:45%}.says code{font-weight:600;white-space:nowrap}
+.kw{overflow-wrap:anywhere}@media(max-width:640px){.kw .src{display:none}}
 .unsaved{color:#b07a10;font-weight:600}
 .note{font-size:12px;color:var(--mute);margin:8px 0 0}
 td input,td select{min-width:70px}td.n{width:28px;color:var(--mute)}
@@ -69,18 +70,29 @@ button.del{border-color:var(--bad);background:none;color:var(--bad)}
 button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visible{outline:2px solid var(--acc);outline-offset:1px}
 code{font:12.5px ui-monospace,Menlo,Consolas,monospace}
 </style></head><body><main>
-<header><h1 id="node">Sensor gateway</h1><span id="wifi" class="pill">Wi-Fi</span><span id="mq" class="pill">MQTT</span><span id="clk" class="pill">Clock</span></header>
+<header><h1 id="node">Sensor gateway</h1><span id="wifi" class="pill">Wi-Fi</span><span id="hap" class="pill">Home Assistant</span><span id="mq" class="pill">MQTT</span><span id="clk" class="pill">Clock</span></header>
 <section class="warn" id="pwwarn" hidden><b>Set a new admin password.</b> It's still "password", so commands from the mesh are refused. Change it under Settings, Mesh node.</section>
 <nav role="tablist"><button data-tab="ents">Entities</button><button data-tab="bots">Channel bots</button><button data-tab="people">People</button><button data-tab="log">Command log</button><button data-tab="cons">Console</button><button data-tab="settings">Settings</button></nav>
 
 <div class="tab" id="t-ents">
 <section><h2>Entities</h2>
 <div class="scroll"><table><thead><tr><th>Name</th><th>State</th><th>Test</th><th></th></tr></thead><tbody id="elist"></tbody></table></div>
-<div class="bar"><button type="button" id="enew">Add entity</button><span class="note" id="ecount" style="margin:0"></span></div>
+<div class="bar"><button type="button" id="hanew">Add from Home Assistant</button><button type="button" class="ghost" id="enew">Add a pin or MQTT topic</button><span class="note" id="ecount" style="margin:0"></span></div>
+</section>
+<section id="hap2" hidden><h2>Add from Home Assistant</h2>
+<div id="hasetup"><p class="note" style="margin-top:0">Connect to Home Assistant once, under Settings, and then you can pick entities here. No topics or automations needed.</p><div class="bar"><button type="button" id="hago">Go to settings</button></div></div>
+<div id="hapick"><div class="form">
+<div><label>Search by name (blank = everything)</label><input id="haq" maxlength="39" autocapitalize="off" spellcheck="false" placeholder="tree"></div>
+<div><label>Show</label><select id="hak"><option value="control">Things to control</option><option value="read">Sensors and states</option><option value="">Everything</option></select></div>
+<div><label>Who can control what I add</label><select id="haw"></select></div>
+<div><label>Also put it on channel</label><select id="hab"></select></div>
+</div><p class="note" id="hawn"></p>
+<div class="bar"><button type="button" id="hafind">Search</button><button type="button" class="ghost" id="haclose">Close</button><span id="hamsg" role="status"></span></div>
+<div class="scroll"><table><tbody id="halist"></tbody></table></div></div>
 </section>
 <form id="ef" hidden><section><h2 id="etitle">Entity</h2>
 <div class="form">
-<div><label>Connected to</label><select name="source"><option value="mqtt">Home Assistant (MQTT)</option><option value="pin">A pin on this board</option></select></div>
+<div><label>Connected to</label><select name="source"><option value="ha">Home Assistant</option><option value="mqtt">An MQTT topic</option><option value="pin">A pin on this board</option></select></div>
 <div><label>Type</label><select name="type"><option>switch</option><option>lock</option><option>sensor</option><option>number</option><option>cover</option><option>button</option></select></div>
 <div><label>Keyword (what people send)</label><input name="keyword" maxlength="15" autocapitalize="off" spellcheck="false" placeholder="shoplights" required></div>
 <div><label>Name (shown in replies)</label><input name="name" maxlength="23" placeholder="Shop lights"></div>
@@ -94,28 +106,28 @@ code{font:12.5px ui-monospace,Menlo,Consolas,monospace}
 <div class="chk"><input type="checkbox" name="pin_share" id="psh"><label for="psh" style="margin:0;color:var(--ink)">Also share it with Home Assistant</label></div>
 </div><p class="note" id="pnote"></p></fieldset>
 <fieldset id="stset"><legend>State</legend><div class="form">
-<div class="mq"><label>State topic</label><input name="state_topic" maxlength="95" autocapitalize="off" spellcheck="false"></div>
-<div class="mq"><label>JSON key (blank = whole payload)</label><input name="json_key" maxlength="47" autocapitalize="off" spellcheck="false" placeholder="state or sensor.temp"></div>
-<div class="mq"><label>Units</label><input name="units" maxlength="7" placeholder="°F"></div>
-<div class="mq"><label>Decimals</label><select name="decimals"><option value="-1">As received</option><option>0</option><option>1</option><option>2</option><option>3</option></select></div>
+<div class="mq hq"><label id="stl">State topic</label><input name="state_topic" maxlength="95" autocapitalize="off" spellcheck="false"></div>
+<div class="mq hq"><label id="jkl">JSON key (blank = whole payload)</label><input name="json_key" maxlength="47" autocapitalize="off" spellcheck="false" placeholder="state or sensor.temp"></div>
+<div class="mq hq"><label>Units</label><input name="units" maxlength="7" placeholder="°F"></div>
+<div class="mq hq"><label>Decimals</label><select name="decimals"><option value="-1">As received</option><option>0</option><option>1</option><option>2</option><option>3</option></select></div>
 <div class="mq"><label>Mark as old after (min, 0 = never)</label><input name="stale_min" type="number" min="0" max="10080"></div>
 <div><label>Who can read it</label><select name="read_level"></select></div>
 </div></fieldset>
 <fieldset id="ctl"><legend>Control</legend>
-<div class="chk mq"><input type="checkbox" name="writable" id="ew"><label for="ew" style="margin:0;color:var(--ink)">Allow commands</label></div>
+<div class="chk mq hq"><input type="checkbox" name="writable" id="ew"><label for="ew" style="margin:0;color:var(--ink)">Allow commands</label></div>
 <div id="ctlbody"><div class="form" style="margin-top:10px">
 <div class="mq"><label>Command topic</label><input name="cmd_topic" maxlength="95" autocapitalize="off" spellcheck="false"></div>
 <div><label>Who can control it</label><select name="write_level"></select></div>
 <div><label>Extra step</label><select name="guard"><option value="0">None</option><option value="1">PIN</option><option value="2">Confirm ("yes 42")</option></select></div>
 <div id="pinbox"><label>PIN, 4–8 digits <span id="pinset"></span></label><input name="pin" inputmode="numeric" maxlength="8" autocomplete="off"></div>
-<div class="mq"><label>Wait for confirmation (seconds)</label><input name="timeout_s" type="number" min="2" max="60"></div>
+<div class="mq hq"><label>Wait for confirmation (seconds)</label><input name="timeout_s" type="number" min="2" max="60"></div>
 <div class="num"><label>Lowest number</label><input name="num_min" type="number" step="any"></div>
 <div class="num"><label>Highest number</label><input name="num_max" type="number" step="any"></div>
 <div class="num"><label>Number payload (blank = just the number)</label><input name="num_payload" maxlength="47" autocapitalize="off" spellcheck="false" placeholder='{"brightness":{value}}'></div>
 </div>
 <p class="note" id="wnote"></p></div></fieldset>
 <fieldset id="peep"><legend>Listed people for this entity</legend><div class="checks" id="epeople"></div></fieldset>
-<fieldset id="vset"><legend id="vlegend">Values</legend><div class="scroll"><table><thead><tr><th>Word</th><th class="vp">Payload to send</th><th>State when true</th><th class="vg">Extra step</th><th></th></tr></thead><tbody id="vals"></tbody></table></div>
+<fieldset id="vset"><legend id="vlegend">Values</legend><div class="scroll"><table><thead><tr><th>Word</th><th class="vp" id="vph">Payload to send</th><th>State when true</th><th class="vg">Extra step</th><th></th></tr></thead><tbody id="vals"></tbody></table></div>
 <div class="bar" style="margin-top:8px"><button type="button" class="ghost sm" id="vadd">Add value</button></div><p class="note" id="vnote"></p></fieldset>
 <fieldset><legend>Also show it</legend><div class="form">
 <div class="chk"><input type="checkbox" name="oled" id="eo"><label for="eo" style="margin:0;color:var(--ink)">On the screen</label></div>
@@ -159,7 +171,13 @@ code{font:12.5px ui-monospace,Menlo,Consolas,monospace}
 </div>
 <p class="note">For outages, point NTP server 1 at something in the house (your router or Home Assistant), so the clock is right after a power cut with no internet.</p></section>
 
-<section><h2>MQTT broker</h2><div class="form">
+<section id="s-ha"><h2>Home Assistant</h2><div class="form">
+<div class="chk"><input type="checkbox" name="ha_enabled" id="hae"><label for="hae" style="margin:0;color:var(--ink)">Connect to Home Assistant</label></div>
+<div><label>Address</label><input name="ha_host" maxlength="79" autocapitalize="off" spellcheck="false" placeholder="192.168.1.5:8123"></div>
+<div><label>Access token <span id="htset"></span></label><input name="ha_token" type="password" maxlength="255" autocomplete="off" placeholder="leave blank to keep"></div>
+</div><p class="note">To get a token, in Home Assistant: <b>1.</b> Settings → People → Users → Add user, say "Mesh gateway". Leave Administrator off and allow local access only. <b>2.</b> Log in as that user in a private window, click its name at the bottom left → Security → Long-lived access tokens → Create token. <b>3.</b> Paste it here. Your own token works too, but it would give this board everything you can do. Use the IP address, so it still works when the internet is down.</p></section>
+
+<section><h2>MQTT broker (optional)</h2><p class="note" style="margin:0 0 10px">Only needed to share pins and this node's status with Home Assistant, or to use your own topics.</p><div class="form">
 <div class="chk"><input type="checkbox" name="mqtt_enabled" id="me"><label for="me" style="margin:0;color:var(--ink)">Enable MQTT</label></div>
 <div><label>Host</label><input name="mqtt_host" maxlength="63" placeholder="192.168.1.10"></div>
 <div><label>Port</label><input name="mqtt_port" type="number" min="1" max="65535"></div>
@@ -215,7 +233,7 @@ const get=async u=>(await fetch(u)).json();
 const post=async(u,b)=>{try{return await (await fetch(u,{method:'POST',headers:{'Content-Type':'application/json','X-Gateway':'1'},body:JSON.stringify(b||{})})).json()}catch(e){return{ok:false,error:"Couldn't reach the node"}}};
 function say(id,ok,txt){const m=$(id);m.className=ok===null?'':ok?'okm':'err';m.textContent=txt}
 const LEVELS=['Anyone','Guests (logged in)','Listed people + admins','Admins only'];
-let ents=[],people=[],bots=[],cfg={},cur=null,sig='';
+let ents=[],people=[],bots=[],cfg={},cur=null,sig='',haOn=false;
 
 // ---------- tabs ----------
 function tab(n){$$('nav button').forEach(b=>{b.classList.toggle('on',b.dataset.tab==n);b.setAttribute('aria-selected',b.dataset.tab==n)});$$('.tab').forEach(t=>t.classList.toggle('on',t.id=='t-'+n));
@@ -229,7 +247,7 @@ async function status(){
  try{const s=await get('/api/status');
  $('#node').textContent=s.node||'Sensor gateway';document.title=s.node||'Sensor gateway';
  $('#ver').textContent=`Sensor gateway v${s.version} (MeshCore ${s.meshcore_version}) · ${Math.round(s.heap/1024)} KB free`;
- const w=s.wifi,m=s.mqtt;pill($('#wifi'),w.connected?`Wi-Fi ${w.ssid} · ${w.ip} · ${w.rssi} dBm`:(w.ap?`Set-up hotspot ${w.ap}`:'Wi-Fi down'),w.connected);
+ const w=s.wifi,m=s.mqtt,h=s.ha;haOn=h.enabled;pill($('#hap'),h.enabled?(h.connected?'Home Assistant connected':'Home Assistant: '+h.status):'Home Assistant off',h.enabled?h.connected:null);pill($('#wifi'),w.connected?`Wi-Fi ${w.ssid} · ${w.ip} · ${w.rssi} dBm`:(w.ap?`Set-up hotspot ${w.ap}`:'Wi-Fi down'),w.connected);
  pill($('#clk'),s.time?s.local_time:'Clock not set',!!s.time);
  pill($('#mq'),!m.enabled?'MQTT off':m.connected?'MQTT connected':'MQTT: '+(MERR[m.error]||'connecting'),m.enabled?m.connected:null);
  $('#pwwarn').hidden=!s.default_password;
@@ -237,13 +255,13 @@ async function status(){
  try{await loadEnts();if($('#t-log').classList.contains('on'))loadLog()}catch(e){}}
 
 // ---------- entity table ----------
-function stateHtml(e){return `<span class="state">${esc(e.state)}</span>${e.valid?` <span class="old">${age(e.age_s)}</span>`:''}`}
+function stateHtml(e){return e.type=='button'?'<span class="old">–</span>':`<span class="state">${esc(e.state)}</span>${e.valid?` <span class="old">${age(e.age_s)}</span>`:''}`}
 function actsHtml(e){if(!e.writable)return '<span class="old">read-only</span>';
  return (e.words||[]).map(w=>`<button type="button" class="ghost" data-cmd="${esc(e.keyword+'.'+w)}">${esc(w)}</button>`).join('')+
  (e.type=='number'?`<input type="number" step="any" min="${e.min}" max="${e.max}" aria-label="${esc(e.name)} value" placeholder="${e.min}–${e.max}"><button type="button" class="ghost" data-num="${esc(e.keyword)}">set</button>`:'')}
 async function loadEnts(){ents=(await get('/api/entities')).entities;
- const s=JSON.stringify(ents.map(e=>[e.gpio,e.i,e.keyword,e.name,e.words,e.writable,e.min,e.max,e.type]));
- if(s!=sig){sig=s;$('#elist').innerHTML=ents.map(e=>`<tr><td>${esc(e.name)}<br><span class="kw">${esc(e.keyword)}${e.gpio?` · GPIO ${e.gpio}`:''}</span></td><td id="st${e.i}"></td><td><div class="acts">${actsHtml(e)}</div><div class="res" id="rs${e.i}" role="status"></div></td><td><button type="button" class="ghost sm" data-edit="${e.i}">Edit</button></td></tr>`).join('')||'<tr><td colspan="4" class="old">None yet. Add one to link a keyword to an MQTT topic.</td></tr>';
+ const s=JSON.stringify(ents.map(e=>[e.gpio,e.ha,e.i,e.keyword,e.name,e.words,e.writable,e.min,e.max,e.type]));
+ if(s!=sig){sig=s;$('#elist').innerHTML=ents.map(e=>`<tr><td>${esc(e.name)}<br><span class="kw">${esc(e.keyword)}${e.gpio?` · GPIO ${e.gpio}`:e.ha?`<span class="src"> · ${esc(e.ha)}</span>`:''}</span></td><td id="st${e.i}"></td><td><div class="acts">${actsHtml(e)}</div><div class="res" id="rs${e.i}" role="status"></div></td><td><button type="button" class="ghost sm" data-edit="${e.i}">Edit</button></td></tr>`).join('')||'<tr><td colspan="4" class="old">None yet. Add something from Home Assistant to get started.</td></tr>';
   $$('#elist [data-edit]').forEach(b=>b.onclick=()=>edit(+b.dataset.edit));
   $$('#elist [data-cmd]').forEach(b=>b.onclick=()=>test(b,b.dataset.cmd));
   $$('#elist [data-num]').forEach(b=>b.onclick=()=>{const v=b.previousElementSibling.value;if(v!=='')test(b,b.dataset.num+'.'+v)});}
@@ -262,7 +280,9 @@ const same=(t)=>JSON.stringify(vals().map(v=>[v.word,v.payload,v.state]))==JSON.
 function sync(){const pin=ef.source.value=='pin';
  [...ef.type.options].forEach(o=>{o.disabled=o.hidden=pin&&!['switch','button','sensor'].includes(o.text)});if(ef.type.selectedOptions[0]?.disabled)ef.type.value='switch';
  const t=ef.type.value,sensor=t=='sensor',w=(pin||ef.writable.checked)&&!sensor;
- $('#pinset2').hidden=!pin;$$('.mq').forEach(x=>x.style.display=pin?'none':'');$$('.psw').forEach(x=>x.style.display=t=='switch'?'':'none');$$('.pbt').forEach(x=>x.style.display=t=='button'?'':'none');
+ $('#pinset2').hidden=!pin;const hs=ef.source.value=='ha';$$('.mq').forEach(x=>x.style.display=pin||(hs&&!x.classList.contains('hq'))?'none':'');
+ $('#stl').textContent=hs?'Home Assistant entity':'State topic';$('#jkl').textContent=hs?'Attribute (blank = the state)':'JSON key (blank = whole payload)';$('#vph').textContent=hs?'Action':'Payload to send';
+ ef.source.options[0].disabled=!cur.used||cur.source!='ha';$$('.psw').forEach(x=>x.style.display=t=='switch'?'':'none');$$('.pbt').forEach(x=>x.style.display=t=='button'?'':'none');
  $('#stset').hidden=pin&&t=='button';
  $('#lowl').textContent=sensor?'Wired to':'On means';ef.pin_low.options[0].text=sensor?'3.3 V (on = high)':'Pin goes high';ef.pin_low.options[1].text=sensor?'GND, like a door contact (on = closed)':'Pin goes low (many relay boards)';
  $('#pnote').textContent=(sensor?'Never more than 3.3 V on a pin.':'A pin can only signal a relay board or MOSFET, never power something itself. Pins float while the board restarts, so test with nothing dangerous attached.')+' Works with no Wi-Fi or Home Assistant.';
@@ -273,7 +293,7 @@ function sync(){const pin=ef.source.value=='pin';
  $('#peep').hidden=!(people.length&&(ef.read_level.value=='2'||(w&&ef.write_level.value=='2')));
  $('#vadd').disabled=$$('#vals tr').length>=6;
  $('#vlegend').textContent=sensor?'Rename states (optional)':t=='number'?'Named values (optional)':'Values';
- $('#vnote').textContent=pin&&!sensor?'Tick the ones that need the extra step.':sensor?'Example: word "open", state "on" makes a door sensor reply OPEN instead of ON.':w?'The state column is what the state topic says once it worked; that\'s how a command gets confirmed. * accepts any update. Blank matches the word or payload.':'';
+ $('#vnote').textContent=pin&&!sensor?'Tick the ones that need the extra step.':sensor?'Example: word "open", state "on" makes a door sensor reply OPEN instead of ON.':w?'The state column is what the thing reports once it worked; that\'s how a command gets confirmed. * accepts any update. Blank matches the word or payload.':'';
  const n={0:'Anyone who can write on a bot channel with control turned on can use this. Add a PIN or confirm step for anything that matters. Everyone on the channel can read a PIN sent there.',
   1:'Works by DM or Command Line only. Channels can\'t control it.',2:'Works by DM or Command Line only. Channels can\'t control it.'+(people.length?'':' Nobody is listed yet, so admins only.'),3:'Works from an admin\'s Command Line or DM only. Channels can\'t control it.'};
  $('#wnote').textContent=n[ef.write_level.value]}
@@ -284,8 +304,8 @@ ef.addEventListener('change',e=>{if(e.target==ef.guard)guardAll();if(e.target==e
  if(!cur.used)ef.writable.checked=t!='sensor'}sync()});
 function setVals(){const t=ef.type.value;if(ef.source.value=='pin'){$('#vals').innerHTML='';({switch:[['on','','on'],['off','','off']],button:[['press','','press']],sensor:[]}[t]||[]).forEach(valRow)}else if(Object.keys(DEF).includes(t)){$('#vals').innerHTML='';DEF[t].forEach(valRow)}}
 let cmdTouched=false;ef.cmd_topic.addEventListener('input',()=>cmdTouched=true);
-ef.keyword.addEventListener('input',()=>{if(!cmdTouched&&!cur.used)ef.cmd_topic.value=ef.keyword.value?`${cfg.base_topic}/set/${ef.keyword.value.toLowerCase()}`:''});
-async function edit(i){await loadPeople();cur=await get('/api/entity?i='+i);cmdTouched=false;
+ef.keyword.addEventListener('input',()=>{if(!cmdTouched&&!cur.used&&ef.source.value!='ha')ef.cmd_topic.value=ef.keyword.value?`${cfg.base_topic}/set/${ef.keyword.value.toLowerCase()}`:''});
+async function edit(i){$('#hap2').hidden=true;await loadPeople();cur=await get('/api/entity?i='+i);cmdTouched=false;
  for(const el of ef.elements){if(!el.name||!(el.name in cur))continue;if(el.type=='checkbox')el.checked=!!cur[el.name];else el.value=cur[el.name]}
  ef.pin.value='';$('#pinset').textContent=cur.pin_set?'(set, blank keeps it)':'';
  $('#epeople').innerHTML=people.map(p=>`<label class="chk"><input type="checkbox" data-p="${p.i}" ${cur.people>>p.i&1?'checked':''}>${esc(p.name)}</label>`).join('');
@@ -298,6 +318,50 @@ ef.addEventListener('submit',async e=>{e.preventDefault();const b={i:cur.used?cu
  if(b.source=='pin')b.writable=b.type!='sensor';b.values=vals();let m=cur.people;$$('#epeople [data-p]').forEach(c=>{m=c.checked?m|1<<c.dataset.p:m&~(1<<c.dataset.p)});b.people=m;
  say('#emsg',null,'Saving…');const r=await post('/api/entity',b);if(r.ok){ef.hidden=true;loadEnts()}else say('#emsg',false,r.error||'Save failed')});
 $('#edel').onclick=async()=>{if(!confirm(`Delete ${cur.name}? It also comes off every channel bot.`))return;const r=await post('/api/entity',{i:cur.i,used:false});if(r.ok){ef.hidden=true;loadEnts()}else say('#emsg',false,r.error)};
+
+// ---------- add from Home Assistant ----------
+const ONOFF=d=>[['on',d+'.turn_on','on'],['off',d+'.turn_off','off']];
+const DC={door:['open','closed'],garage_door:['open','closed'],window:['open','closed'],opening:['open','closed'],lock:['unlocked','locked'],motion:['motion','clear'],occupancy:['occupied','clear'],presence:['home','away'],
+ moisture:['wet','dry'],smoke:['smoke','clear'],gas:['gas','clear'],carbon_monoxide:['co','clear'],battery:['low','ok'],problem:['problem','ok'],connectivity:['online','offline'],plug:['plugged','unplugged'],tamper:['tampered','ok'],safety:['unsafe','safe']};
+// turn a Home Assistant entity into one of ours, everything filled in
+function fromHa(it,unit,sensor){const d=it.id.split('.')[0],a=it.a||{},e={source:'ha',state_topic:it.id,name:it.name.slice(0,23),json_key:'',units:'',decimals:-1,writable:true,guard:0,timeout_s:10,values:[]};
+ const V=l=>l.map(v=>({word:v[0],payload:v[1],state:v[2],guarded:!!v[3]}));
+ if(d=='climate'&&sensor)return Object.assign(e,{type:'sensor',writable:false,json_key:'current_temperature',units:unit,name:(it.name.slice(0,18)+' temp'),kw:it.name+' temp'});
+ if(d=='climate'){const m=(a.hvac_modes||[]).filter(x=>/^[a-z0-9_-]{1,11}$/.test(x)).slice(0,6);return Object.assign(e,{type:'number',json_key:'temperature',units:unit,num_min:a.min_temp??45,num_max:a.max_temp??95,num_payload:'climate.set_temperature:temperature={value}',values:V(m.map(x=>[x,'climate.set_hvac_mode:hvac_mode='+x,x=='off'?'off':'*']))})}
+ if(d=='number'||d=='input_number')return Object.assign(e,{type:'number',units:(a.unit_of_measurement||'').slice(0,7),num_min:a.min??0,num_max:a.max??100,num_payload:d+'.set_value:value={value}'});
+ if(d=='lock')return Object.assign(e,{type:'lock',guard:2,values:V([['lock','lock.lock','locked'],['unlock','lock.unlock','unlocked',1]])});
+ if(d=='cover'){const g=['garage','gate','door'].includes(a.device_class);return Object.assign(e,{type:'cover',timeout_s:30,guard:g?2:0,values:V([['open','cover.open_cover','open',g],['close','cover.close_cover','closed'],['stop','cover.stop_cover','*']])})}
+ if(d=='valve')return Object.assign(e,{type:'cover',timeout_s:20,values:V([['open','valve.open_valve','open'],['close','valve.close_valve','closed']])});
+ if(d=='button'||d=='input_button')return Object.assign(e,{type:'button',values:V([['press',d+'.press','']])});
+ if(d=='scene'||d=='script')return Object.assign(e,{type:'button',values:V([['run',d+'.turn_on','']])});
+ if(['light','switch','input_boolean','fan','siren','humidifier','automation'].includes(d))return Object.assign(e,{type:'switch',values:V(ONOFF(d))});
+ e.writable=false;e.type='sensor';
+ if(d=='binary_sensor'){const w=DC[a.device_class];if(w)e.values=V([[w[0],'','on'],[w[1],'','off']])}
+ else{e.units=(a.unit_of_measurement||'').slice(0,7);if(/\.\d\d/.test(it.state))e.decimals=1}
+ return e}
+const keyOf=n=>n.normalize('NFD').toLowerCase().replace(/[^a-z0-9]/g,'').slice(0,15);
+let haUnit='';
+$('#hanew').onclick=async()=>{ef.hidden=true;$('#hap2').hidden=false;$('#hasetup').hidden=haOn;$('#hapick').hidden=!haOn;if(!haOn)return;
+ bots=(await get('/api/bots')).bots;$('#hab').innerHTML='<option value="">No channel yet</option>'+bots.map((b,i)=>b.enabled?`<option value="${i}">${esc(b.channel)}${b.can_control?'':' (read only)'}</option>`:'').join('');haNote();
+ $('#hap2').scrollIntoView({behavior:'smooth'});haFind()};
+$('#hago').onclick=()=>{tab('settings');$('#s-ha').scrollIntoView()};$('#haclose').onclick=()=>$('#hap2').hidden=true;
+const haNote=()=>{const w=$('#haw').value,b=bots[$('#hab').value];$('#hawn').textContent=b&&w!='0'?`People on ${b.channel} will be able to see it but not control it. Channels can only control things set to "Anyone".`:b&&!b.can_control?`That channel is read-only. Turn on "Allow control" for it under Channel bots if people should switch things.`:b&&w=='0'?`Anyone on ${b.channel} will be able to control what you add.`:''};
+$('#haw').onchange=$('#hab').onchange=haNote;
+$('#hafind').onclick=()=>haFind();$('#haq').onkeydown=e=>{if(e.key=='Enter'){e.preventDefault();haFind()}};$('#hak').onchange=()=>haFind();
+async function haFind(){say('#hamsg',null,'Asking Home Assistant…');$('#hafind').disabled=true;const r=await post('/api/ha',{q:$('#haq').value.trim(),kind:$('#hak').value});let j={busy:r.ok,error:r.error};
+ for(let i=0;i<80&&j.busy;i++){await sleep(i<6?200:500);try{j=await get('/api/ha')}catch(e){}}
+ $('#hafind').disabled=false;if(j.busy)j={error:'Home Assistant took too long'};if(j.error){$('#halist').innerHTML='';say('#hamsg',false,j.error);return}
+ haUnit=j.temp_unit||'';const L=[];(j.items||[]).forEach(it=>{L.push([it,0]);if(it.id.startsWith('climate.')){if($('#hak').value=='read')L.pop();if($('#hak').value!='control')L.push([it,1])}});
+ say('#hamsg',null,!L.length?'Nothing matches.':j.matched>j.items.length?`Showing ${j.items.length} of ${j.matched}. Search to narrow it down.`:`${L.length} found.`);
+ $('#halist').innerHTML=L.map(([it,sn],k)=>`<tr><td>${esc(it.name)}${sn?' <span class="old">(current temperature)</span>':''}<br><span class="kw">${esc(it.id)}</span></td><td class="old">${esc(sn?(it.a.current_temperature??''):it.state)}</td><td style="text-align:right"><button type="button" class="sm" data-add="${k}">Add</button></td></tr>`).join('');
+ const has=(it,sn)=>ents.some(e=>e.ha==it.id&&(e.attr=='current_temperature')==!!sn);
+ $$('#halist [data-add]').forEach(b=>{const [it,sn]=L[b.dataset.add];const done=()=>{b.textContent='Added';b.disabled=true;b.className='ghost sm'};if(has(it,sn))done();b.onclick=async()=>{b.disabled=true;b.textContent='Adding…';const err=await haAdd(it,sn);if(err){b.disabled=false;b.textContent='Add';say('#hamsg',false,err)}else done()}})}
+async function haAdd(it,sn){const e=fromHa(it,haUnit,sn),base=keyOf(e.kw||it.name)||keyOf(it.id.split('.')[1])||'item';delete e.kw;
+ Object.assign(e,{i:-1,used:true,read_level:0,write_level:+$('#haw').value,people:65535,oled:true,stale_min:0,lpp_type:'none',lpp_channel:0});
+ let r;for(let n=1;n<10;n++){e.keyword=n==1?base:base.slice(0,14)+n;r=await post('/api/entity',e);if(r.ok||!/already/.test(r.error||''))break}
+ if(!r.ok)return r.error||'Save failed';await loadEnts();let extra='';const x=ents.find(q=>q.keyword==e.keyword),b=$('#hab').value;
+ if(b!==''&&x){const o=(await get('/api/bots')).bots[b];o.i=+b;if(!has(o.entities,x.i))o.entities+=2**x.i;const q=await post('/api/bot',o);if(!q.ok)return 'Added, but not to the channel: '+q.error;extra=` on ${o.channel}`}
+ say('#hamsg',true,`Added. People can send "${e.keyword}"${e.writable&&e.values[0]?` or "${e.keyword}.${e.values[0].word}"`:''}${extra}.`);return ''}
 
 // ---------- bots ----------
 let pv=new Map();
@@ -380,7 +444,7 @@ function syncTz(){const v=f.tz.value;tzsel.value=TZS.some(t=>t[1]==v)?v:'';$('#t
 tzsel.addEventListener('change',()=>{if(tzsel.value)f.tz.value=tzsel.value;$('#tzcustom').style.display=tzsel.value?'none':''});
 async function load(){cfg=await get('/api/config');
  for(const el of f.elements){if(!el.name||!(el.name in cfg))continue;if(el.type=='checkbox')el.checked=!!cfg[el.name];else el.value=cfg[el.name]}
- $('#wpset').textContent=cfg.wifi_pass_set?'(set)':'';$('#mpset').textContent=cfg.mqtt_pass_set?'(set)':'';syncTz()}
+ $('#wpset').textContent=cfg.wifi_pass_set?'(set)':'';$('#htset').textContent=cfg.ha_token_set?'(set)':'';$('#mpset').textContent=cfg.mqtt_pass_set?'(set)':'';syncTz()}
 f.addEventListener('submit',async e=>{e.preventDefault();const b={};
  for(const el of f.elements){if(!el.name)continue;b[el.name]=el.type=='checkbox'?+el.checked:el.type=='number'?Number(el.value):el.value}
  say('#msg',null,'Saving…');const j=await post('/api/config',b);say('#msg',!!j.ok,j.ok?'Saved. Rebooting, reload in about 15 s.':j.error||'Save failed')});
@@ -417,6 +481,7 @@ mf.addEventListener('submit',async e=>{e.preventDefault();const b={};
  say('#mmsg',!bad,bad?'Some settings were rejected, see the console.':(j.reboot_needed?'Saved. Reboot to apply the radio change.':'Saved.'));
  loadMesh();status();});
 $('#adv').onclick=async()=>{say('#mmsg',null,await runCli('advert'))};
-$$('[name=read_level],[name=write_level]').forEach(s=>s.innerHTML=LEVELS.map((l,i)=>`<option value="${i}">${l}</option>`).join(''));
+$$('[name=read_level],[name=write_level],#haw').forEach(s=>s.innerHTML=LEVELS.map((l,i)=>`<option value="${i}">${l}</option>`).join(''));
+$('#haw').value='2';
 (async()=>{await load();await status();tab(['ents','bots','people','log','cons','settings'].includes(location.hash.slice(1))?location.hash.slice(1):'ents');loadMesh();setInterval(status,3000)})();
 </script></body></html>)HTML";

@@ -243,7 +243,7 @@ void Mqtt::loop() {
 
   int job;
   char topic[96], payload[80];
-  while (commands.takePublish(job, topic, sizeof(topic), payload, sizeof(payload)))
+  while (commands.takePublish(SRC_MQTT, job, topic, sizeof(topic), payload, sizeof(payload)))
     commands.published(job, client.publish(topic, payload, false));    // never retained
 
   LogEntry e;

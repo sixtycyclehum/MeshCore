@@ -1,6 +1,7 @@
 #include "Entities.h"
 #include "Bots.h"
 #include "Commands.h"
+#include "HomeAssistant.h"
 #include "Mqtt.h"
 #include "Pins.h"
 
@@ -25,7 +26,7 @@ const char* Entities::typeName(uint8_t t) { return t < ENT_TYPE_COUNT ? TYPE_NAM
 static const char* RESERVED[] = {
   "list", "help", "yes", "node", "time", "ver", "wifi", "mqtt", "reboot", "clkreboot", "poweroff", "shutdown", "advert", "clock",
   "bot", "start", "neighbors", "tempradio", "password", "clear", "get", "set", "erase", "board", "power", "sensor", "region",
-  "gps", "powersaving", "log", "setperm", "io"
+  "gps", "powersaving", "log", "setperm", "io", "ha"
 };
 
 /* ------------------------------------------------------------------ parsing helpers */
@@ -132,6 +133,7 @@ static bool saveFile(int i, const Entity& e) {
 void Entities::begin() {
   _e = (Entity*)calloc(GW_ENTITIES, sizeof(Entity));
   memset(_s, 0, sizeof(_s));
+  memset(_ha_attr, 0, sizeof(_ha_attr));
   if (!_e) return;
   for (int i = 0; i < GW_ENTITIES; i++) {
     char path[24];
@@ -167,15 +169,21 @@ void Entities::topics(int i, char* st, size_t sz) const {
   GwLock l;
   if (!_e[i].used) return;
   if (_e[i].source == SRC_PIN) { if (_e[i].pin_share && _e[i].writable) snprintf(st, sz, "%s/pin/%s/set", gw_cfg.base_topic, _e[i].keyword); }
-  else copyStr(st, sz, _e[i].state_topic);
+  else if (_e[i].source == SRC_MQTT) copyStr(st, sz, _e[i].state_topic);
 }
 
 static void upperAscii(char* s) { for (; *s; s++) if (*s >= 'a' && *s <= 'z') *s -= 32; }
 
+static const char* linkDown(const Entity& e) {    // null = fine
+  if (e.source == SRC_HA) return ha.connected() ? nullptr : "HA down";
+  if (e.source == SRC_MQTT) return mqttc.connected() ? nullptr : "MQTT down";
+  return nullptr;
+}
+
 void Entities::format(int i, char* out, size_t sz, bool with_age) const {   // lock held
   const Entity& e = _e[i];
   const EntityState& s = _s[i];
-  if (!s.valid) { copyStr(out, sz, hasState(e) ? "no state yet" : "no state"); return; }
+  if (!s.valid || !hasState(e)) { copyStr(out, sz, hasState(e) ? "no state yet" : "no state"); return; }
 
   const EntityValue* shown = nullptr;
   bool bare = e.type != ENT_NUMBER && (s.is_num || !strcasecmp(s.text, "true") || !strcasecmp(s.text, "false"));
@@ -199,8 +207,8 @@ void Entities::format(int i, char* out, size_t sz, bool with_age) const {   // l
     char a[8];
     ageText(age, a, sizeof(a));
     snprintf(note, sizeof(note), " (%s old)", a);
-  } else if (with_age && e.source == SRC_MQTT && !mqttc.connected()) {
-    copyStr(note, sizeof(note), " (MQTT down)");
+  } else if (with_age && linkDown(e)) {
+    snprintf(note, sizeof(note), " (%s)", linkDown(e));
   }
   snprintf(out, sz, "%s%s", v, note);
 }
@@ -244,7 +252,7 @@ void Entities::onMessage(const char* topic, const char* payload, size_t len) {
         if (t[0] && strcmp(t, topic) == 0 && !mqttc.justSubscribed()) pins.fromMqtt(i, payload);
         continue;
       }
-      if (!_e[i].used || !_e[i].state_topic[0] || !topicMatches(_e[i].state_topic, topic)) continue;
+      if (!_e[i].used || _e[i].source != SRC_MQTT || !_e[i].state_topic[0] || !topicMatches(_e[i].state_topic, topic)) continue;
       copyStr(key, sizeof(key), _e[i].json_key);
     }
     char text[32];
@@ -264,14 +272,43 @@ void Entities::onMessage(const char* topic, const char* payload, size_t len) {
     }
     if (!text[0]) continue;
 
-    GwLock l;
-    EntityState& s = _s[i];
-    copyStr(s.text, sizeof(s.text), text);
-    s.is_num = parseNumber(text, s.num);
-    s.valid = true;
-    s.last_ms = millis();
-    s.updates++;
-    commands.onState(i, _e[i], s);
+    setState(i, text);
+  }
+}
+
+void Entities::setState(int i, const char* text) {
+  GwLock l;
+  EntityState& s = _s[i];
+  copyStr(s.text, sizeof(s.text), text);
+  s.is_num = parseNumber(text, s.num);
+  s.valid = true;
+  s.last_ms = millis();
+  s.updates++;
+  commands.onState(i, _e[i], s);
+}
+
+void Entities::onHaState(const char* id, JsonObjectConst st) {
+  if (!_e) return;
+  bool has_state = st["s"].is<const char*>();
+  char text[32];
+  cleanText(text, sizeof(text), st["s"] | "");
+  GwLock l;
+  for (int i = 0; i < GW_ENTITIES; i++) {
+    const Entity& e = _e[i];
+    if (!e.used || e.source != SRC_HA || strcmp(e.state_topic, id) != 0) continue;
+    if (!e.json_key[0]) { if (has_state && text[0]) setState(i, text); continue; }
+    // an attribute, like a thermostat's target temperature, unless the thing is off or gone
+    JsonVariantConst a = st["a"][(const char*)e.json_key];
+    bool changed = false;
+    if (!a.isNull() && !a.is<JsonObjectConst>() && !a.is<JsonArrayConst>()) { cleanText(_ha_attr[i], sizeof(_ha_attr[i]), a.as<String>().c_str()); changed = true; }
+    uint32_t bit = 1UL << i;
+    if (has_state) {
+      bool special = !strcmp(text, "unavailable") || !strcmp(text, "unknown") || (!strcmp(text, "off") && !strcmp(e.json_key, "temperature"));
+      if (special) { _ha_special |= bit; setState(i, text); continue; }
+      changed = true;
+      _ha_special &= ~bit;
+    }
+    if (changed && !(_ha_special & bit) && _ha_attr[i][0]) setState(i, _ha_attr[i]);
   }
 }
 
@@ -337,8 +374,9 @@ int Entities::oledPages(OledPage* pg, int max) const {
     if (_s[i].valid) {
       char a[8];
       ageText((millis() - _s[i].last_ms) / 1000, a, sizeof(a));
-      snprintf(pg[n].sub, sizeof(pg[n].sub), e.source == SRC_PIN ? "for %s" : mqttc.connected() ? "updated %s ago" : "MQTT down, %s old", a);
-    } else copyStr(pg[n].sub, sizeof(pg[n].sub), "waiting for MQTT");
+      if (linkDown(e)) snprintf(pg[n].sub, sizeof(pg[n].sub), "%s, %s old", linkDown(e), a);
+      else snprintf(pg[n].sub, sizeof(pg[n].sub), e.source == SRC_PIN ? "for %s" : "updated %s ago", a);
+    } else copyStr(pg[n].sub, sizeof(pg[n].sub), e.source == SRC_HA ? "waiting for HA" : "waiting for MQTT");
     n++;
   }
   return n;
@@ -361,6 +399,7 @@ String Entities::listJson() const {
     o["name"] = e.name;
     o["type"] = typeName(e.type);
     if (e.source == SRC_PIN) o["gpio"] = e.gpio;
+    if (e.source == SRC_HA) { o["ha"] = e.state_topic; if (e.json_key[0]) o["attr"] = e.json_key; }
     o["writable"] = (bool)e.writable;
     o["read"] = e.read_level;
     o["write"] = e.write_level;
@@ -388,7 +427,7 @@ String Entities::entityJson(int i) const {
   d["type"] = typeName(e.type);
   d["keyword"] = e.keyword;
   d["name"] = e.name;
-  d["source"] = e.source == SRC_PIN ? "pin" : "mqtt";
+  d["source"] = e.source == SRC_PIN ? "pin" : e.source == SRC_HA ? "ha" : "mqtt";
   d["gpio"] = e.gpio;
   d["pin_low"] = e.pin_low;
   d["pin_boot"] = e.pin_boot;
@@ -447,6 +486,25 @@ static bool applyPinValues(Entity& e) {
     copyStr(e.values[k].state, sizeof(e.values[k].state), w);
     for (int j = 0; j < ENT_VALUES; j++) if (strcmp(old[j].word, w) == 0) e.values[k].guarded = old[j].guarded;
   }
+  return true;
+}
+
+bool Entities::applyHa(Entity& e, String& err) {
+  e.source = SRC_HA;
+  if (!HaClient::validId(e.state_topic)) { err = "The Home Assistant entity looks like switch.tree"; return false; }
+  copyStr(e.cmd_topic, sizeof(e.cmd_topic), e.state_topic);
+  if (e.type == ENT_BUTTON) e.json_key[0] = 0;
+  if (!e.writable) return true;
+  int n = 0;
+  for (int k = 0; k < ENT_VALUES; k++) {
+    if (!e.values[k].word[0]) continue;
+    n++;
+    if (!HaClient::validAction(e.values[k].payload)) { err = String("\"") + e.values[k].word + "\" needs an action like switch.turn_on"; return false; }
+  }
+  if (e.type == ENT_NUMBER) {
+    if (!(e.num_min < e.num_max)) { err = "Minimum must be below maximum"; return false; }
+    if (!strstr(e.num_payload, "{value}") || !HaClient::validAction(e.num_payload)) { err = "The number action looks like number.set_value:value={value}"; return false; }
+  } else if (!n) { err = "Control needs at least one value"; return false; }
   return true;
 }
 
@@ -554,6 +612,8 @@ bool Entities::apply(const char* body, size_t len, String& err) {
       if (!applyPin(i, e, d, err)) return false;
       n = 0;
       for (int k = 0; k < ENT_VALUES; k++) if (e.values[k].word[0]) n++;
+    } else if (strcmp(d["source"] | "mqtt", "ha") == 0) {
+      if (!applyHa(e, err)) return false;
     } else {
     if (!e.state_topic[0] && e.type == ENT_SENSOR) { err = "A sensor needs a state topic"; return false; }
     if (!e.writable && !e.state_topic[0]) { err = "Add a state topic, or allow control and add a command topic"; return false; }
@@ -590,11 +650,12 @@ bool Entities::apply(const char* body, size_t len, String& err) {
     if (_e[i].used && _e[i].source == SRC_PIN && _e[i].pin_share) mqttc.forgetPin(i, _e[i].keyword);
     bool same_source = _e[i].used && e.used && _e[i].source == e.source && strcmp(_e[i].state_topic, e.state_topic) == 0 && strcmp(_e[i].json_key, e.json_key) == 0;
     _e[i] = e;
-    if (!same_source) memset(&_s[i], 0, sizeof(_s[i]));
+    if (!same_source) { memset(&_s[i], 0, sizeof(_s[i])); _ha_attr[i][0] = 0; _ha_special &= ~(1UL << i); }
     commands.cancelEntity(i);
     pins.configure(i, e);
   }
   if (!e.used) botsForgetEntity(i);   // the slot may be reused: don't leave it exposed on a channel
   mqttc.resubscribe();
+  ha.entitiesChanged();
   return true;
 }

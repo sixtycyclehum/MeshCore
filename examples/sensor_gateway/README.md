@@ -3,8 +3,8 @@
 MeshCore sensor firmware for the Heltec V3. Read and control Home Assistant entities over the
 mesh. No internet needed.
 
-**This is not a mesh bridge.** Mesh packets are never sent over MQTT or the internet. MQTT only links
-the node to your own Home Assistant: entity states in, commands out, and the node's own status.
+**This is not a mesh bridge.** Mesh packets are never sent over MQTT or the internet. The node only
+talks to your own Home Assistant, on your own network.
 
 `shoplights.on` → `Shop lights: ON`
 
@@ -22,7 +22,7 @@ Or build it: `pio run -e Heltec_v3_sensor_gateway -t erase -t upload`
 1. Join Wi-Fi `Sensor-GW-XXXX` (password `password`) → http://192.168.4.1, login `admin` / `password`.
 2. **Settings:** Wi-Fi, radio preset (starts on EU), node name, and a **new admin password**.
    Control over the mesh stays off until the password is changed.
-3. **Settings → MQTT broker:** use its IP address. For outages, point NTP server 1 at your router
+3. **Settings → Home Assistant:** see below. For outages, point NTP server 1 at your router
    or Home Assistant.
 4. **Entities:** add one per thing. Test it from the page.
 5. **Channel bots:** pick a channel and which entities it offers.
@@ -38,13 +38,13 @@ Or build it: `pio run -e Heltec_v3_sensor_gateway -t erase -t upload`
 | `list`, `list 2` | what you can use here (`!list` on Public) |
 
 They work on bot channels and in an admin's Command Line. DMs work too, but only from software that can
-message a sensor node. The official MeshCore app can't at the moment. The reply comes from the state
-topic. If it doesn't change in time you get `sent but NOT confirmed`; if MQTT is down, the command
-is refused, never sent late.
+message a sensor node. The official MeshCore app can't at the moment. The reply comes from the device's
+state in Home Assistant. If it doesn't change in time you get `sent but NOT confirmed`; if Home Assistant is down, the
+command is refused, never sent late.
 
 ## Pins on the board
 
-An entity can be a pin instead of an MQTT topic. It works with no Wi-Fi, broker or Home Assistant.
+An entity can also be a pin on the board. It works with no Wi-Fi, broker or Home Assistant.
 
 | Type | Does |
 |---|---|
@@ -75,33 +75,28 @@ An entity can be a pin instead of an MQTT topic. It works with no Wi-Fi, broker 
 - Three wrong PINs lock that sender (or channel) out for 5 minutes, then longer.
 - Recorded messages can't be replayed. Commands more than 10 minutes off the node's clock are refused.
 
-## Home Assistant side
+## Home Assistant
 
-States out, in `configuration.yaml` (publishes `ha/switch/shop_lights/state`):
+The gateway talks straight to Home Assistant on your local network. No topics, no automations.
 
-```yaml
-mqtt_statestream:
-  base_topic: ha
-  publish_attributes: true
-  include:
-    entities: [switch.shop_lights, lock.front_door]
-```
+1. In Home Assistant, add a user for it: **Settings → People → Users → Add user**. Leave Administrator
+   off and allow local access only.
+2. Log in as that user in a private window. Under its **profile → Security**, create a long-lived access
+   token.
+3. In the gateway's **Settings → Home Assistant**, enter `<IP address>:8123` and the token.
+4. **Entities → Add from Home Assistant:** search, click **Add**, done.
 
-Commands in, one automation per entity:
+Works with lights, switches, fans, locks, covers, valves, thermostats, numbers, buttons, scenes, scripts,
+automations and sirens. Anything else is read-only. Opening a lock, garage or gate asks to confirm.
 
-```yaml
-triggers:
-  - trigger: mqtt
-    topic: sensorgw/xxxx/set/shoplights     # the entity's command topic
-actions:
-  - action: "switch.turn_{{ trigger.payload | lower }}"
-    target: { entity_id: switch.shop_lights }
-```
+The token is stored on the board unencrypted, and travels over plain http on your network. That's why
+it should belong to a limited user. If the board is lost, delete the token in Home Assistant.
 
-For a lock, use `lock.{{ trigger.payload | lower }}`. Devices already on MQTT (Zigbee2MQTT, ESPHome,
-Tasmota) can use their own topics directly.
+## MQTT (optional)
 
-The node also shows up in Home Assistant by itself: online, battery, Wi-Fi, mesh activity, last command.
+Use it to share pins and the node's own status with Home Assistant, or to connect an entity to your own
+topics: a state topic, a command topic, and the payload and state for each word. **Settings → MQTT broker.**
+With it on, the node shows up in Home Assistant by itself.
 
 ## Notes
 

@@ -1,6 +1,7 @@
 #include "Bots.h"
 #include "Entities.h"
 #include "Gateway.h"
+#include "HomeAssistant.h"
 #include "Mqtt.h"
 
 #include <ArduinoJson.h>
@@ -160,6 +161,7 @@ void renderTemplate(const char* tmpl, uint32_t allowed, char* out, size_t sz) {
       if (now) { struct tm t; localtime_r(&now, &t); strftime(v, sizeof(v), "%l:%M %p", &t); put(v[0] == ' ' ? v + 1 : v); }
       else put("--:--");
     }
+    else if (!strcmp(tok, "ha")) put(ha.connected() ? "up" : "down");
     else if (!strcmp(tok, "mqtt")) put(mqttc.connected() ? "up" : "down");
     else if ((idx = entities.find(tok)) >= 0) {
       Entity ent;

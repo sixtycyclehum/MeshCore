@@ -203,7 +203,7 @@ AccessLog::Fresh AccessLog::checkFresh(const Requester& r, const char* text) {
 /* ------------------------------------------------------------------ log */
 
 const char* AccessLog::resultName(uint8_t r) {
-  static const char* N[] = { "sent", "confirmed", "not confirmed", "not sent", "denied", "wrong PIN", "locked out", "asked to confirm", "refused (old or repeated)", "rate limited", "done" };
+  static const char* N[] = { "sent", "confirmed", "not confirmed", "not sent", "denied", "wrong PIN", "locked out", "asked to confirm", "refused (old or repeated)", "rate limited", "done", "refused by HA" };
   return r < sizeof(N) / sizeof(N[0]) ? N[r] : "?";
 }
 

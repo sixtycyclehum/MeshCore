@@ -12,7 +12,7 @@
 #define ENT_VALUES  6
 
 enum EntityType : uint8_t { ENT_SWITCH = 0, ENT_LOCK, ENT_SENSOR, ENT_NUMBER, ENT_COVER, ENT_BUTTON, ENT_TYPE_COUNT };
-enum EntitySource : uint8_t { SRC_MQTT = 0, SRC_PIN };
+enum EntitySource : uint8_t { SRC_MQTT = 0, SRC_PIN, SRC_HA };
 enum GuardMode  : uint8_t { GUARD_NONE = 0, GUARD_PIN, GUARD_CONFIRM };
 
 // LPP types an entity can be reported as in telemetry
@@ -96,6 +96,9 @@ public:
   bool apply(const char* body, size_t len, String& err);      // add / change / delete one; takes effect at once
   void topics(int i, char* topic, size_t sz) const;         // what to subscribe to
 
+  // Home Assistant sent a state: {"s": state, "a": {attributes}}, either may be missing
+  void onHaState(const char* id, JsonObjectConst st);
+
   // a pin changed (or was set)
   void setLocal(int i, const char* text);
 
@@ -106,12 +109,16 @@ public:
   static bool matches(const Entity& e, const EntityState& s, const EntityValue* v, bool is_number, float number);
   static const EntityValue* findValue(const Entity& e, const char* word);
   static const char* typeName(uint8_t t);
-  static bool hasState(const Entity& e) { return e.source == SRC_PIN ? e.type != ENT_BUTTON : e.state_topic[0] != 0; }
+  static bool hasState(const Entity& e) { return e.source == SRC_MQTT ? e.state_topic[0] != 0 : e.type != ENT_BUTTON; }
 
 private:
   Entity*     _e = nullptr;     // heap, so it isn't in every build's static RAM
   EntityState _s[GW_ENTITIES];
   void format(int i, char* out, size_t sz, bool with_age) const;
+  bool applyHa(Entity& e, String& err);
+  void setState(int i, const char* text);
+  char        _ha_attr[GW_ENTITIES][16];     // last attribute value, for when only the state changes
+  uint32_t    _ha_special = 0;               // entities showing "off" / "unavailable" instead of their attribute
   bool applyPin(int i, Entity& e, JsonDocument& d, String& err);
 };
 

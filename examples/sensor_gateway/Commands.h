@@ -3,10 +3,10 @@
 // Mesh commands: "shoplights.on", "door", "list" ...
 //
 //   mesh loop:    submit() checks the request and queues a job, poll() hands back finished ones
-//   network task: takePublish() / published() send the MQTT command
+//   network tasks: takePublish() / published() send it by MQTT or to Home Assistant
 //   MQTT state:   onState() confirms it
 //
-// Nothing here blocks. A command is never kept for later: if MQTT is down it fails at once.
+// Nothing here blocks. A command is never kept for later: if the link is down it fails at once.
 //
 
 #include "Entities.h"
@@ -27,8 +27,10 @@ public:
   CmdResult submit(const Requester& r, const ReplyTo& to, const char* text, char* reply, size_t sz);
   bool poll(Requester& r, ReplyTo& to, char* reply, size_t sz);    // true = one finished job
 
-  bool takePublish(int& job, char* topic, size_t tsz, char* payload, size_t psz);
+  bool takePublish(uint8_t source, int& job, char* topic, size_t tsz, char* payload, size_t psz);
   void published(int job, bool ok);
+  uint32_t ticket(int job);                                        // tells a job from the next one in its slot
+  void refused(int job, uint32_t ticket, const char* why);
   void onState(int ent, const Entity& e, const EntityState& s);    // lock held by the caller
   void cancelEntity(int ent);
   void help(const Requester& r, int page, char* out, size_t sz);   // "Send: shoplights.on/off, door ..."
@@ -39,6 +41,7 @@ private:
     uint8_t   state;
     uint8_t   ent;
     uint8_t   timeout_s;
+    uint8_t   source;
     bool      has_state;      // a state topic will tell us
     bool      any_update;     // state "*"
     bool      already;        // it was in that state before we asked

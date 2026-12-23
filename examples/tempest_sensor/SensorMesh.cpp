@@ -809,11 +809,14 @@ void SensorMesh::sendTextToClient(ClientInfo& to, const char* text, uint32_t del
   memcpy(&temp[5], text, text_len);
   auto pkt = createDatagram(PAYLOAD_TYPE_TXT_MSG, to.id, to.shared_secret, temp, 5 + text_len);
   if (!pkt) return;
-  if (to.out_path_len == OUT_PATH_UNKNOWN) {
-    sendFloodScoped(default_scope, pkt, delay_millis, _prefs.path_hash_mode + 1);
-  } else {
-    sendDirect(pkt, to.out_path, to.out_path_len, delay_millis);
-  }
+  // Always flood. A stored direct route to this client can be stale (it only gets refreshed when
+  // they send us a path), and a direct send on a dead route dies after the first hop.
+  // Reply in the same region the request arrived in, else the node's default region.
+  TransportKey scope;
+  bool picked = recv_pkt_region && !recv_pkt_region->isWildcard()
+             && region_map.getTransportKeysFor(*recv_pkt_region, &scope, 1) > 0;
+  if (!picked) scope = default_scope;
+  sendFloodScoped(scope, pkt, delay_millis, _prefs.path_hash_mode + 1);
 }
 
 const char* SensorMesh::lastRecvRegionName() const {

@@ -44,14 +44,20 @@ are set on the web page.
 
 ## `wx` replies
 
-`wx` returns a one-line summary, e.g.
+Default reply:
 `Coleman: 36°F, 96% RH, 29.78 inHg. Wind WSW 3 mph, gust 5. Rain 0.00 in. UV 0.1. No lightning.`
 
-- **Channel bot** (off by default): pick a channel (`#weather`, `Public`, or name + key). `wx` gets
-  every station; `wx <town>` only matching ones. Random 2–8 s delay, cooldown, reply region
-  (same as request / default / named / none).
-- **Admin:** type `wx` in the node's Command Line.
-- **DM:** answered too, but most apps can't open a chat with a sensor.
+- **Channel bots (up to 4):** each has its own channel (`#hashtag`, `Public`, or a private
+  channel name + its 32-hex key), trigger word, reply template, reply region and cooldown.
+  `wx` gets every station; `wx <town>` gets only matching ones. Replies wait a random 2–8 s.
+  Bots sharing a channel are all checked.
+- **DMs:** `wx`, `weather` or any bot's trigger gets the DM template. Replies always flood,
+  in the DM's region, so they work beyond one hop. Most apps can't open a chat with a
+  sensor; the admin Command Line `wx` also works.
+- **Templates:** your text plus tokens: `{loc} {node} {temp} {tempf} {tempc} {rh} {dew}
+  {pres} {wind} {speed} {gust} {dir} {deg} {rain} {uv} {lux} {solar} {lightning} {strikes}
+  {batt} {time} {age} {mqtt1}`…`{mqtt8}`. The web page has a live preview and a character
+  count (channel messages also carry the node name).
 
 ## Screen
 

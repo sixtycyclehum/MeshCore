@@ -51,18 +51,18 @@ protected:
     observer.onRx(pkt, len, pkt->getSNR(), _radio->getLastRSSI(), score, _radio->getEstAirtimeFor(len));
   }   // the ESP32's own temp just confuses people
 
-  /* ---------- weather replies: DM and group channel ---------- */
-  mesh::GroupChannel bot_channel;
-  bool bot_ready = false;
-  unsigned long bot_last_reply = 0;
-  bool bot_replied_once = false;
+  /* ---------- weather replies: channel bots and DMs ---------- */
+  mesh::GroupChannel bot_ch[GW_BOTS];
+  bool bot_ready[GW_BOTS] = {};
+  unsigned long bot_last_reply[GW_BOTS] = {};
+  bool bot_replied_once[GW_BOTS] = {};
 
   // "wx", "!wx", "/wx", "wx coleman" ... -> true if it's for us. filter gets the text after the trigger.
   static bool matchTrigger(const char* text, const char* trigger, const char*& filter) {
     while (*text == ' ') text++;
     if (*text == '!' || *text == '/') text++;
     size_t n = strlen(trigger);
-    if (strncasecmp(text, trigger, n) != 0) return false;
+    if (n == 0 || strncasecmp(text, trigger, n) != 0) return false;
     if (text[n] != 0 && text[n] != ' ') return false;     // "wxyz" isn't "wx"
     filter = &text[n];
     while (*filter == ' ') filter++;
@@ -76,53 +76,65 @@ protected:
 
 public:
   void setupBot() {
-    const GatewayConfig& c = gateway.config();
-    if (!c.bot_enabled) return;
-    memset(&bot_channel, 0, sizeof(bot_channel));
-    if (c.bot_key_hex[0]) {
-      if (!mesh::Utils::fromHex(bot_channel.secret, 16, c.bot_key_hex)) return;
-    } else if (strcasecmp(c.bot_channel, "public") == 0) {
-      mesh::Utils::fromHex(bot_channel.secret, 16, "8b3387e9c5cdea6ac9e5edbaa115cd72");   // MeshCore Public channel
-    } else if (c.bot_channel[0] == '#') {
-      mesh::Utils::sha256(bot_channel.secret, 16, (const uint8_t*)c.bot_channel, strlen(c.bot_channel));  // hashtag channel
-    } else {
-      return;
+    for (int i = 0; i < GW_BOTS; i++) {
+      const ChannelBot& b = gateway.bot(i);
+      bot_ready[i] = false;
+      if (!b.enabled) continue;
+      mesh::GroupChannel& ch = bot_ch[i];
+      memset(&ch, 0, sizeof(ch));
+      if (b.key_hex[0]) {
+        if (!mesh::Utils::fromHex(ch.secret, 16, b.key_hex)) continue;          // private channel
+      } else if (strcasecmp(b.channel, "public") == 0) {
+        mesh::Utils::fromHex(ch.secret, 16, "8b3387e9c5cdea6ac9e5edbaa115cd72");   // MeshCore Public channel
+      } else if (b.channel[0] == '#') {
+        mesh::Utils::sha256(ch.secret, 16, (const uint8_t*)b.channel, strlen(b.channel));  // hashtag channel
+      } else {
+        continue;
+      }
+      mesh::Utils::sha256(ch.hash, sizeof(ch.hash), ch.secret, 16);
+      bot_ready[i] = true;
     }
-    mesh::Utils::sha256(bot_channel.hash, sizeof(bot_channel.hash), bot_channel.secret, 16);
-    bot_ready = true;
   }
 
 protected:
+  // MeshCore decrypts a channel message with the first matching entry only, so hand back each
+  // distinct channel once; onGroupDataRecv then checks every bot that uses that channel.
   int searchChannelsByHash(const uint8_t* hash, mesh::GroupChannel channels[], int max_matches) override {
-    if (bot_ready && max_matches > 0 && memcmp(hash, bot_channel.hash, sizeof(bot_channel.hash)) == 0) {
-      channels[0] = bot_channel;
-      return 1;
+    int n = 0;
+    for (int i = 0; i < GW_BOTS && n < max_matches; i++) {
+      if (!bot_ready[i] || memcmp(hash, bot_ch[i].hash, sizeof(bot_ch[i].hash)) != 0) continue;
+      bool dup = false;
+      for (int j = 0; j < n; j++) if (memcmp(channels[j].secret, bot_ch[i].secret, 16) == 0) { dup = true; break; }
+      if (!dup) channels[n++] = bot_ch[i];
     }
-    return 0;
+    return n;
   }
 
   void onGroupDataRecv(mesh::Packet* packet, uint8_t type, const mesh::GroupChannel& channel, uint8_t* data, size_t len) override {
-    if (type != PAYLOAD_TYPE_GRP_TXT || len <= 5 || !bot_ready) return;
+    if (type != PAYLOAD_TYPE_GRP_TXT || len <= 5) return;
     if ((data[4] >> 2) != 0) return;            // plain text only
     data[len] = 0;
     const char* msg = (const char*) &data[5];   // "<sender>: <text>"
     const char* sep = strstr(msg, ": ");
     const char* text = sep ? sep + 2 : msg;
-    if (sep && strncmp(msg, getNodeName(), sep - msg) == 0 && (size_t)(sep - msg) == strlen(getNodeName())) return;  // our own echo
+    if (sep && (size_t)(sep - msg) == strlen(getNodeName()) && strncmp(msg, getNodeName(), sep - msg) == 0) return;  // our own echo
 
-    const GatewayConfig& c = gateway.config();
-    const char* filter;
-    if (!matchTrigger(text, c.bot_trigger, filter)) return;
-    if (*filter && !containsNoCase(gateway.locationName(), filter) && !containsNoCase(getNodeName(), filter)) return;  // asked for another station
-    if (c.bot_region_only && lastRecvRegionName()[0] == 0) return;   // only answer region-scoped requests
-    if (bot_replied_once && millis() - bot_last_reply < (unsigned long)c.bot_cooldown_s * 1000UL) return;
+    for (int i = 0; i < GW_BOTS; i++) {
+      if (!bot_ready[i] || memcmp(channel.secret, bot_ch[i].secret, 16) != 0) continue;
+      const ChannelBot& b = gateway.bot(i);
+      const char* filter;
+      if (!matchTrigger(text, b.trigger, filter)) continue;
+      if (*filter && !containsNoCase(gateway.locationName(), filter) && !containsNoCase(getNodeName(), filter)) continue;  // asked another station
+      if (b.region_only && lastRecvRegionName()[0] == 0) continue;   // only answer region-scoped requests
+      if (bot_replied_once[i] && millis() - bot_last_reply[i] < (unsigned long)b.cooldown_s * 1000UL) continue;
 
-    char reply[160];
-    gateway.weatherText(reply, sizeof(reply));
-    // random 2-8 s wait, so several stations answering the same "wx" don't all key up together
-    sendGroupText(bot_channel, reply, 2000 + (esp_random() % 6000), c.bot_scope_mode, c.bot_region);
-    bot_last_reply = millis();
-    bot_replied_once = true;
+      char reply[GW_TEMPLATE_LEN + 32];
+      gateway.renderTemplate(b.tmpl, reply, sizeof(reply));
+      // random 2-8 s wait, so several stations answering the same request don't all key up together
+      sendGroupText(bot_ch[i], reply, 2000 + (esp_random() % 6000), b.scope_mode, b.region);
+      bot_last_reply[i] = millis();
+      bot_replied_once[i] = true;
+    }
   }
 
   bool handleIncomingMsg(ClientInfo& from, uint32_t timestamp, uint8_t* data, uint8_t flags, size_t len) override {
@@ -130,13 +142,15 @@ protected:
     if (!c.dm_enabled) return false;
     const char* text = (const char*) data;
     const char* filter;
-    char reply[160];
-    if (matchTrigger(text, c.bot_trigger, filter) || matchTrigger(text, "weather", filter)) {
-      gateway.weatherText(reply, sizeof(reply));
+    char reply[GW_TEMPLATE_LEN + 32];
+    bool asked = matchTrigger(text, "wx", filter) || matchTrigger(text, "weather", filter);
+    for (int i = 0; i < GW_BOTS && !asked; i++) asked = matchTrigger(text, gateway.bot(i).trigger, filter);
+    if (asked) {
+      gateway.renderTemplate(c.dm_template, reply, sizeof(reply));
     } else {
-      snprintf(reply, sizeof(reply), "%s weather station. Send \"%s\" for current conditions.", gateway.locationName(), c.bot_trigger);
+      snprintf(reply, sizeof(reply), "%s weather station. Send \"wx\" for current conditions.", gateway.locationName());
     }
-    sendTextToClient(from, reply, 1500);   // after our ACK goes out
+    sendTextToClient(from, reply, 1500);   // flood, after our ACK goes out
     return true;                            // => ACK the sender's message
   }
 

@@ -12,9 +12,11 @@
 #include <CayenneLPP.h>
 
 // Tempest gateway's own version (MeshCore's is FIRMWARE_VERSION). Bump for every release.
-#define GATEWAY_VERSION    "1.0.0"
+#define GATEWAY_VERSION    "1.1.0"
 
 #define GW_MAX_MQTT_MAPS   8
+#define GW_BOTS            4    // channel bots
+#define GW_TEMPLATE_LEN    160
 #define GW_CLI_SLOTS       12   // queued CLI commands from the web page
 
 class NodePrefs;
@@ -99,6 +101,22 @@ struct GatewayConfig {
   uint8_t  bot_scope_mode;     // 0 = same region as the request, 1 = node default, 2 = bot_region, 3 = none
   uint8_t  bot_region_only;    // 1 = ignore requests that weren't sent in a region
   char     bot_region[32];
+  // ---- v6 additions ----
+  char     dm_template[GW_TEMPLATE_LEN];   // reply to a "wx" DM; blank = default template
+};
+
+// One channel bot. Stored separately from GatewayConfig (NVS keys "bot0".."bot3").
+struct ChannelBot {
+  uint8_t  enabled;
+  uint8_t  scope_mode;         // 0 = same region as the request, 1 = node default, 2 = region, 3 = none
+  uint8_t  region_only;        // ignore requests that weren't sent in a region
+  uint8_t  _pad;
+  uint16_t cooldown_s;
+  char     channel[32];        // "#weather", "Public", or any name when a key is given
+  char     key_hex[33];        // 32 hex chars for a private channel
+  char     trigger[16];
+  char     region[32];
+  char     tmpl[GW_TEMPLATE_LEN];   // reply template with {tokens}; blank = default
 };
 
 struct OledPage {
@@ -158,7 +176,10 @@ public:
   void displayLines(char* wifi, char* ip, char* wx, size_t sz);
   uint8_t tempestChannel() const { return _cfg.tempest_channel; }
   const GatewayConfig& config() const { return _cfg; }   // read-only; changes go through save + reboot
-  bool weatherText(char* out, size_t sz);                // "Coleman: 36°F, 97% RH, ..." (false if no data)
+  const ChannelBot& bot(int i) const { return _bots[i]; }
+  // Fill a reply template ("{loc}: {temp}, {wind}" ...). Returns false if it needed Tempest data and had none.
+  bool renderTemplate(const char* tmpl, char* out, size_t sz);
+  bool weatherText(char* out, size_t sz);                // default template (false if no data)
   int  weatherPages(OledPage* pages, int max);           // pages for the OLED (CP437 text); 0 = no data
   const char* locationName() const;
 
@@ -198,6 +219,9 @@ private:
   static void addMapped(CayenneLPP& lpp, uint8_t type, uint8_t channel, float v);
 
   GatewayConfig _cfg;
+  ChannelBot    _bots[GW_BOTS];
+  void loadBots();
+  void saveBots();
   TempestData   _tempest;
   MqttValue     _mqtt_vals[GW_MAX_MQTT_MAPS];
   uint16_t      _strike_bins[60];      // per-minute lightning counts

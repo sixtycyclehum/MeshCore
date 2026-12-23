@@ -48,6 +48,9 @@ details.slot[open]>summary{border-bottom:1px solid var(--line)}
 .st{font-size:13px;white-space:nowrap}.st.error{color:var(--bad)}.st.connected{color:var(--ok)}
 .slotbody{padding:12px}
 .mem{font-size:13px;color:var(--mute)}
+.tpl{margin-top:10px}.tpl textarea{width:100%;min-height:54px;padding:7px 8px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--ink);font:13px/1.4 ui-monospace,Menlo,Consolas,monospace;resize:vertical}
+.toks{display:flex;flex-wrap:wrap;gap:4px;margin:6px 0}.toks button{padding:2px 7px;font-size:12px;font-family:ui-monospace,Menlo,Consolas,monospace}
+.prev{font-size:13px;background:var(--bg);border:1px dashed var(--line);border-radius:6px;padding:6px 8px;word-break:break-word}.prev .n{float:right;color:var(--mute);margin-left:8px}.prev .n.over{color:var(--bad)}
 footer{font-size:12px;color:var(--mute);text-align:center;margin:8px 0 24px}a{color:var(--acc)}
 </style></head><body><main>
 <header><h1 id="node">Tempest gateway</h1><span id="wifi" class="pill">Wi-Fi</span><span id="tp" class="pill">Tempest</span><span id="mq" class="pill">MQTT</span><span id="clk" class="pill">Clock</span></header>
@@ -106,20 +109,15 @@ footer{font-size:12px;color:var(--mute);text-align:center;margin:8px 0 24px}a{co
 <p class="note" id="chmap"></p></section>
 
 <section><h2>Weather replies</h2><div class="form">
-<div><label>Location name (starts each reply)</label><input name="location" maxlength="31" placeholder="node name"></div>
+<div><label>Location name ({loc})</label><input name="location" maxlength="31" placeholder="node name"></div>
 <div><label>Temperature</label><select name="temp_units"><option value="0">°F</option><option value="1">°C</option></select></div>
 <div><label>Pressure</label><select name="pressure_units"><option value="0">inHg</option><option value="1">hPa</option></select></div>
-<div><label>Trigger word</label><input name="bot_trigger" maxlength="15"></div>
-<div class="chk"><input type="checkbox" name="dm_enabled" id="dme"><label for="dme" style="margin:0;color:var(--ink)">Reply to direct messages</label></div>
-<div class="chk"><input type="checkbox" name="bot_enabled" id="be"><label for="be" style="margin:0;color:var(--ink)">Reply on a channel</label></div>
-<div><label>Channel (#hashtag or Public)</label><input name="bot_channel" maxlength="31"></div>
-<div><label>Private channel key (32 hex, optional)</label><input name="bot_key_hex" maxlength="32" placeholder="blank for #hashtag / Public"></div>
-<div><label>Min seconds between channel replies</label><input name="bot_cooldown_s" type="number" min="0" max="3600"></div>
-<div><label>Reply region (scope)</label><select name="bot_scope_mode"><option value="0">Same region as the request</option><option value="1">Node's default region</option><option value="2">This region:</option><option value="3">No region (plain flood)</option></select></div>
-<div id="botreg"><label>Region name</label><input name="bot_region" maxlength="31" placeholder="e.g. us-mi or #mbs"></div>
-<div class="chk"><input type="checkbox" name="bot_region_only" id="bro"><label for="bro" style="margin:0;color:var(--ink)">Only answer requests sent in a region</label></div>
+<div class="chk"><input type="checkbox" name="dm_enabled" id="dme"><label for="dme" style="margin:0;color:var(--ink)">Answer DMs ("wx", "weather", or any bot's trigger)</label></div>
 </div>
-<p class="note" id="wxprev">On the channel, "<b>wx</b>" gets every station; "<b>wx coleman</b>" gets only stations whose location or name contains "coleman". Each station waits a random 2–8 s before answering, so several can share a channel. <b>Reply region</b>: "Same as the request" answers in whatever region the question was scoped to, falling back to the node's default region (set with <code>region</code> commands in the Console). A named region doesn't have to be set up on the node unless it's a <code>$private</code> one.</p></section>
+<div class="tpl" id="dmtpl" data-label="DM reply"></div>
+<h2 style="margin-top:16px">Channel bots</h2>
+<div id="bots"></div>
+<p class="note">Tokens fill in live values. "<b>wx coleman</b>" only gets stations whose location or name contains "coleman". Replies wait a random 2–8 s. For a private channel, paste its 32-hex key from your app. Reply region "Same as request" falls back to the node's default region.</p></section>
 
 <section><h2>Screen</h2><div class="form">
 <div><label>Info page after waking (seconds)</label><input name="oled_info_s" type="number" min="1" max="255"></div>
@@ -203,15 +201,43 @@ const TZS=[['Eastern (Detroit, New York)','EST5EDT,M3.2.0,M11.1.0'],['Central (C
 const tzsel=$('#tzsel');tzsel.innerHTML=TZS.map(([l,v])=>`<option value="${v}">${l}</option>`).join('')+'<option value="">Custom…</option>';
 function syncTz(){const v=f.tz.value;tzsel.value=TZS.some(t=>t[1]==v)?v:'';$('#tzcustom').style.display=tzsel.value?'none':''}
 tzsel.addEventListener('change',()=>{if(tzsel.value)f.tz.value=tzsel.value;$('#tzcustom').style.display=tzsel.value?'none':''});
-function botReg(){$('#botreg').style.display=f.bot_scope_mode.value=='2'?'':'none'}
-f.bot_scope_mode.addEventListener('change',botReg);
 function chmap(){const c=+f.tempest_channel.value;$('#chmap').innerHTML=`Ch ${c}: air (temp, humidity, pressure) · ${c+1}: wind (direction + avg speed) · ${c+2}: gust · ${c+3}: rain today · ${c+4}: UV + lux · ${c+5}: lightning count (+ km) · ${c+6}: Tempest battery`}
+const TOKS=['loc','temp','tempf','tempc','rh','dew','pres','wind','speed','gust','dir','deg','rain','uv','lux','solar','lightning','strikes','batt','time','age','node','mqtt1','mqtt2','mqtt3','mqtt4','mqtt5','mqtt6','mqtt7','mqtt8'];
+function tplHtml(label,val,ph){return `<label>${label} template (blank = default)</label><textarea data-t maxlength="159" placeholder="${esc(ph)}">${esc(val)}</textarea>
+ <div class="toks">${TOKS.map(t=>`<button type="button" class="ghost" data-tok="${t}">{${t}}</button>`).join('')}</div><div class="prev"><span class="n"></span><span class="pt">…</span></div>`}
+let pvTimer=new Map();
+function wireTpl(box){const ta=box.querySelector('[data-t]');
+ box.querySelectorAll('[data-tok]').forEach(b=>b.onclick=()=>{const t='{'+b.dataset.tok+'}',i=ta.selectionStart??ta.value.length;ta.value=ta.value.slice(0,i)+t+ta.value.slice(ta.selectionEnd??i);ta.focus();ta.selectionStart=ta.selectionEnd=i+t.length;preview(box)});
+ ta.addEventListener('input',()=>{clearTimeout(pvTimer.get(box));pvTimer.set(box,setTimeout(()=>preview(box),400))});preview(box);}
+async function preview(box){const ta=box.querySelector('[data-t]');try{const r=await fetch('/api/preview',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({tmpl:ta.value})});const j=await r.json();
+ box.querySelector('.pt').textContent=j.text;const n=box.querySelector('.n');n.textContent=`${j.len}/${j.max}`;n.className='n'+(j.len>j.max?' over':'');}catch(e){}}
+function botHtml(b,i){return `<details class="slot" data-b="${i}"><summary><span class="dot ${b.enabled?'connected':''}"></span><span class="sn">${i+1}. <span class="bch">${esc(b.channel||'(no channel)')}</span></span>
+ <span class="sh">trigger "<span class="btr">${esc(b.trigger)}</span>"</span><span class="st">${b.enabled?'on':'off'}</span></summary><div class="slotbody"><div class="form">
+ <div class="chk"><input type="checkbox" data-k="enabled" id="be${i}" ${b.enabled?'checked':''}><label for="be${i}" style="margin:0;color:var(--ink)">Enabled</label></div>
+ <div><label>Channel (#hashtag, Public, or a name)</label><input data-k="channel" maxlength="31" value="${esc(b.channel)}"></div>
+ <div><label>Private key (32 hex, blank for #/Public)</label><input data-k="key_hex" maxlength="32" value="${esc(b.key_hex)}" autocomplete="off" spellcheck="false"></div>
+ <div><label>Trigger word</label><input data-k="trigger" maxlength="15" value="${esc(b.trigger)}"></div>
+ <div><label>Reply region</label><select data-k="scope_mode"><option value="0">Same as request</option><option value="1">Node default</option><option value="2">This region:</option><option value="3">No region</option></select></div>
+ <div class="breg"><label>Region name</label><input data-k="region" maxlength="31" value="${esc(b.region)}" placeholder="e.g. us-mi"></div>
+ <div><label>Min seconds between replies</label><input data-k="cooldown_s" type="number" min="0" max="3600" value="${b.cooldown_s}"></div>
+ <div class="chk"><input type="checkbox" data-k="region_only" id="bro${i}" ${b.region_only?'checked':''}><label for="bro${i}" style="margin:0;color:var(--ink)">Only answer region-scoped requests</label></div>
+ </div><div class="tpl">${tplHtml('Reply',b.tmpl,cfg.default_template)}</div></div></details>`}
+function buildBots(){$('#dmtpl').innerHTML=tplHtml('DM reply',cfg.dm_template||'',cfg.default_template);wireTpl($('#dmtpl'));
+ $('#bots').innerHTML=(cfg.bots||[]).map(botHtml).join('');
+ document.querySelectorAll('details[data-b]').forEach(d=>{const i=+d.dataset.b,sm=d.querySelector('[data-k=scope_mode]');sm.value=cfg.bots[i].scope_mode;
+  const reg=()=>d.querySelector('.breg').style.display=sm.value=='2'?'':'none';sm.addEventListener('change',reg);reg();
+  d.querySelector('[data-k=channel]').addEventListener('input',e=>d.querySelector('.bch').textContent=e.target.value||'(no channel)');
+  d.querySelector('[data-k=trigger]').addEventListener('input',e=>d.querySelector('.btr').textContent=e.target.value);
+  d.querySelector('[data-k=enabled]').addEventListener('change',e=>{d.querySelector('.dot').className='dot '+(e.target.checked?'connected':'');d.querySelector('.st').textContent=e.target.checked?'on':'off'});
+  wireTpl(d.querySelector('.tpl'));});}
+function collectBots(){return [...document.querySelectorAll('details[data-b]')].map(d=>{const o={};d.querySelectorAll('[data-k]').forEach(el=>{const k=el.dataset.k;
+ o[k]=el.type=='checkbox'?el.checked:(el.type=='number'||k=='scope_mode')?Number(el.value):el.value.trim()});o.tmpl=d.querySelector('[data-t]').value;return o})}
 async function load(){
  const r=await fetch('/api/config');cfg=await r.json();types=cfg.types;
  for(const el of f.elements){if(!el.name||!(el.name in cfg))continue;
   if(el.type=='checkbox')el.checked=!!cfg[el.name];else el.value=cfg[el.name];}
  $('#wpset').textContent=cfg.wifi_pass_set?'(set)':'';$('#mpset').textContent=cfg.mqtt_pass_set?'(set)':'';
- $('#maps').innerHTML=cfg.maps.map(mapRow).join('');chmap();syncTz();botReg();
+ $('#maps').innerHTML=cfg.maps.map(mapRow).join('');chmap();syncTz();buildBots();
 }
 f.tempest_channel.addEventListener('input',chmap);
 f.addEventListener('submit',async e=>{e.preventDefault();const b={};
@@ -219,6 +245,7 @@ f.addEventListener('submit',async e=>{e.preventDefault();const b={};
   b[el.name]=el.type=='checkbox'?el.checked:(el.type=='number'||(el.tagName=='SELECT'&&/^-?\d+$/.test(el.value)))?Number(el.value):el.value;}
  b.maps=[...document.querySelectorAll('#maps tr')].map(tr=>{const o={};
   tr.querySelectorAll('[data-k]').forEach(el=>{o[el.dataset.k]=el.type=='checkbox'?el.checked:el.type=='number'?Number(el.value):el.value});return o});
+ b.bots=collectBots();b.dm_template=$('#dmtpl [data-t]').value;
  const m=$('#msg');m.className='';m.textContent='Saving…';
  try{const r=await fetch('/api/config',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)});const j=await r.json();
   if(j.ok){m.className='okm';m.textContent='Saved. Rebooting — reload in ~15 s.'}else{m.className='err';m.textContent=j.error||'Save failed'}}
@@ -314,7 +341,7 @@ function wireSlot(d){const ps=d.querySelector('[data-k=preset]');
  lockPreset(d);}
 async function loadObs(){ocfg=await (await fetch('/api/observer')).json();
  for(const n of ['iata','status_minutes','owner_key','owner_email'])of[n].value=ocfg[n];of.enabled.checked=ocfg.enabled;
- $('#slots').innerHTML=ocfg.slots.map(slotHtml).join('');document.querySelectorAll('details.slot').forEach(wireSlot);obsStatus();}
+ $('#slots').innerHTML=ocfg.slots.map(slotHtml).join('');document.querySelectorAll('details.slot[data-i]').forEach(wireSlot);obsStatus();}
 const kb=n=>Math.round(n/1024)+' KB';
 const dur=s=>s<120?s+'s':s<7200?Math.round(s/60)+'m':Math.round(s/3600)+'h';
 async function obsStatus(){if(!ocfg)return;try{const s=await (await fetch('/api/observer/status')).json();
@@ -324,7 +351,7 @@ async function obsStatus(){if(!ocfg)return;try{const s=await (await fetch('/api/
    x.state=='off'?'off':x.state=='connecting'?'Connecting…':(x.text||x.state)+(x.sent?` · ${x.sent} sent`:'');});
  }catch(e){}}
 of.addEventListener('submit',async e=>{e.preventDefault();const b={enabled:of.enabled.checked,iata:of.iata.value.trim(),status_minutes:+of.status_minutes.value,owner_key:of.owner_key.value.trim(),owner_email:of.owner_email.value.trim()};
- b.slots=[...document.querySelectorAll('details.slot')].map(d=>{const o={};d.querySelectorAll('[data-k]').forEach(el=>{const k=el.dataset.k;
+ b.slots=[...document.querySelectorAll('details.slot[data-i]')].map(d=>{const o={};d.querySelectorAll('[data-k]').forEach(el=>{const k=el.dataset.k;
   o[k]=el.type=='checkbox'?el.checked:(el.type=='number'||k=='preset')?Number(el.value):el.value});return o});
  const m=$('#omsg');m.className='';m.textContent='Saving…';
  try{const r=await fetch('/api/observer',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)});const j=await r.json();

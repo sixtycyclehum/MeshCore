@@ -1,0 +1,105 @@
+#pragma once
+//
+// Home Assistant entities: what a mesh keyword maps to on MQTT, and its last known state.
+// Each one is its own small file in SPIFFS ("/gwent00"...): 32 of them would not fit in NVS.
+//
+
+#include "Config.h"
+#include "AccessLog.h"
+#include <CayenneLPP.h>
+
+#define ENT_VALUES  6
+
+enum EntityType : uint8_t { ENT_SWITCH = 0, ENT_LOCK, ENT_SENSOR, ENT_NUMBER, ENT_COVER, ENT_BUTTON, ENT_TYPE_COUNT };
+enum GuardMode  : uint8_t { GUARD_NONE = 0, GUARD_PIN, GUARD_CONFIRM };
+
+// LPP types an entity can be reported as in telemetry
+enum LppMap : uint8_t {
+  MAP_NONE = 0, MAP_TEMPERATURE, MAP_HUMIDITY, MAP_PRESSURE, MAP_VOLTAGE, MAP_CURRENT, MAP_POWER, MAP_ENERGY,
+  MAP_PERCENTAGE, MAP_LUMINOSITY, MAP_ANALOG, MAP_GENERIC, MAP_DISTANCE, MAP_DIRECTION, MAP_CONCENTRATION, MAP_SWITCH,
+  MAP_TYPE_COUNT
+};
+
+struct EntityValue {
+  char    word[12];      // what people send: "on", "unlock"
+  char    payload[48];   // what goes to the command topic: "ON", {"state":"ON"}
+  char    state[24];     // what the state topic says when it worked; "*" = any update; blank = word or payload
+  uint8_t guarded;       // needs the PIN / confirm step
+};
+
+struct Entity {
+  uint8_t  used;
+  uint8_t  type;          // EntityType
+  uint8_t  writable;
+  uint8_t  read_level;    // AccessLevel
+  uint8_t  write_level;   // AccessLevel
+  uint8_t  guard;         // GuardMode
+  uint8_t  lpp_type;      // LppMap
+  uint8_t  lpp_channel;
+  uint8_t  decimals;      // 255 = as received
+  uint8_t  oled;          // show on the screen
+  uint8_t  timeout_s;     // wait this long for the state topic to confirm
+  uint8_t  _pad;
+  uint16_t people;        // which allow-listed people LEVEL_LISTED covers (bit per slot)
+  uint16_t stale_min;     // flag the state as old after this long (0 = never)
+  float    num_min, num_max;
+  char     keyword[16];
+  char     name[24];
+  char     state_topic[96];
+  char     json_key[48];  // dotted path; blank = the whole payload
+  char     cmd_topic[96];
+  char     num_payload[48];   // number commands: "{value}" is replaced; blank = just the number
+  char     units[8];
+  char     pin[9];
+  EntityValue values[ENT_VALUES];
+  // ---- append new fields below ----
+};
+
+struct EntityState {
+  bool     valid;
+  bool     is_num;
+  float    num;
+  uint32_t last_ms;
+  uint32_t updates;
+  char     text[32];
+};
+
+struct OledPage {
+  char label[22];   // small, top line
+  char big[22];     // large value
+  char sub[22];     // small, bottom line
+};
+
+class Entities {
+public:
+  void begin();
+
+  // all of these take the lock themselves
+  bool get(int i, Entity& e, EntityState* s = nullptr) const;
+  int  find(const char* keyword) const;                       // -1 = none
+  bool stateText(int i, char* out, size_t sz, bool with_age = false) const;
+  void telemetry(const Requester* who, CayenneLPP& lpp) const;  // who == NULL: only what any guest may see
+  int  oledPages(OledPage* pages, int max) const;
+  String listJson() const;                                    // short: for the table and live state
+  String entityJson(int i) const;                             // one, in full
+  bool apply(const char* body, size_t len, String& err);      // add / change / delete one; takes effect at once
+  void topics(int i, char* state_topic, size_t sz) const;
+
+  // network task: an MQTT message arrived
+  void onMessage(const char* topic, const char* payload, size_t len);
+
+  // does entity i's current state match this value / number?
+  static bool matches(const Entity& e, const EntityState& s, const EntityValue* v, bool is_number, float number);
+  static const EntityValue* findValue(const Entity& e, const char* word);
+  static const char* typeName(uint8_t t);
+
+private:
+  Entity*     _e = nullptr;     // heap, so it isn't in every build's static RAM
+  EntityState _s[GW_ENTITIES];
+  void format(int i, char* out, size_t sz, bool with_age) const;
+};
+
+extern Entities entities;
+
+bool topicMatches(const char* filter, const char* topic);
+bool parseNumber(const char* s, float& out);        // the whole string must be a number

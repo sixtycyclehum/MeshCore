@@ -1,0 +1,517 @@
+#include "Entities.h"
+#include "Bots.h"
+#include "Commands.h"
+#include "Mqtt.h"
+
+#include <ArduinoJson.h>
+#include <SPIFFS.h>
+
+Entities entities;
+
+static const char* TYPE_NAMES[ENT_TYPE_COUNT] = { "switch", "lock", "sensor", "number", "cover", "button" };
+static const char* LPP_NAMES[MAP_TYPE_COUNT] = {
+  "none", "temperature", "humidity", "pressure", "voltage", "current", "power", "energy",
+  "percentage", "luminosity", "analog", "generic", "distance", "direction", "concentration", "switch"
+};
+
+static int indexOf(const char* const* names, int n, const char* s) {
+  for (int i = 0; i < n; i++) if (strcasecmp(names[i], s) == 0) return i;
+  return -1;
+}
+const char* Entities::typeName(uint8_t t) { return t < ENT_TYPE_COUNT ? TYPE_NAMES[t] : "?"; }
+
+// Words the console or the command parser already use
+static const char* RESERVED[] = {
+  "list", "help", "yes", "node", "time", "ver", "wifi", "mqtt", "reboot", "clkreboot", "poweroff", "shutdown", "advert", "clock",
+  "start", "neighbors", "tempradio", "password", "clear", "get", "set", "erase", "board", "power", "sensor", "region",
+  "gps", "powersaving", "log", "setperm", "io"
+};
+
+/* ------------------------------------------------------------------ parsing helpers */
+
+bool topicMatches(const char* f, const char* t) {
+  while (*f) {
+    if (*f == '#') return true;
+    if (*f == '+') { while (*t && *t != '/') t++; f++; continue; }
+    if (*f != *t) return false;
+    f++; t++;
+  }
+  return *t == 0;
+}
+
+bool parseNumber(const char* s, float& out) {
+  while (*s == ' ') s++;
+  if (!*s) return false;
+  for (const char* p = s; *p; p++) if (!strchr("0123456789+-.eE ", *p)) return false;   // no "nan", "inf", hex
+  char* end;
+  float v = strtof(s, &end);
+  if (end == s) return false;
+  while (*end == ' ') end++;
+  if (*end || isnan(v) || isinf(v)) return false;
+  out = v;
+  return true;
+}
+
+// 1 / 0 for on-off style states, so they can go out as an LPP switch
+static bool wordToBool(const char* s, float& out) {
+  static const char* YES[] = { "on", "true", "open", "opening", "unlocked", "home", "detected" };
+  static const char* NO[]  = { "off", "false", "closed", "closing", "locked", "not_home", "clear" };
+  if (indexOf(YES, 7, s) >= 0) { out = 1; return true; }
+  if (indexOf(NO, 7, s) >= 0)  { out = 0; return true; }
+  return false;
+}
+
+const EntityValue* Entities::findValue(const Entity& e, const char* word) {
+  for (int i = 0; i < ENT_VALUES; i++) if (e.values[i].word[0] && strcasecmp(e.values[i].word, word) == 0) return &e.values[i];
+  return nullptr;
+}
+
+static bool sameState(const EntityState& s, const char* want) {
+  if (strcasecmp(s.text, want) == 0) return true;
+  float w;
+  return s.is_num && parseNumber(want, w) && fabsf(w - s.num) < 0.001f;
+}
+
+static bool valueIsCurrent(const EntityState& s, const EntityValue& v) {
+  if (v.state[0]) return sameState(s, v.state);
+  return sameState(s, v.word) || (v.payload[0] && sameState(s, v.payload));
+}
+
+bool Entities::matches(const Entity& e, const EntityState& s, const EntityValue* v, bool is_number, float number) {
+  if (!s.valid) return false;
+  if (is_number) return s.is_num && fabsf(s.num - number) < 0.051f;
+  return v && strcmp(v->state, "*") != 0 && valueIsCurrent(s, *v);
+}
+
+/* ------------------------------------------------------------------ storage */
+
+static void entPath(int i, char* out, size_t sz, bool tmp = false) { snprintf(out, sz, "/gwent%02d%s", i, tmp ? ".new" : ""); }
+
+static void entDefaults(Entity& e) {
+  memset(&e, 0, sizeof(e));
+  e.read_level = LEVEL_ANYONE;
+  e.write_level = LEVEL_LISTED;
+  e.decimals = 255;
+  e.oled = 1;
+  e.timeout_s = 8;
+  e.people = 0xFFFF;
+  e.num_max = 100;
+}
+
+static bool loadFile(const char* path, Entity& e) {
+  if (!SPIFFS.exists(path)) return false;
+  File f = SPIFFS.open(path, "r");
+  if (!f) return false;
+  size_t n = f.size();
+  if (n > sizeof(Entity)) n = sizeof(Entity);   // newer firmware's file: ignore what we don't know
+  Entity t;
+  entDefaults(t);
+  bool ok = n > offsetof(Entity, values) && f.read((uint8_t*)&t, n) == n;
+  f.close();
+  if (ok) e = t;
+  return ok;
+}
+
+static bool saveFile(int i, const Entity& e) {
+  char path[24], tmp[24];
+  entPath(i, path, sizeof(path));
+  entPath(i, tmp, sizeof(tmp), true);
+  if (!e.used) { SPIFFS.remove(tmp); return !SPIFFS.exists(path) || SPIFFS.remove(path); }
+  // write a new file, then swap: a power cut leaves the old one or the new one, never half of one
+  File f = SPIFFS.open(tmp, "w");
+  if (!f) return false;
+  bool ok = f.write((const uint8_t*)&e, sizeof(e)) == sizeof(e);
+  f.close();
+  if (!ok) { SPIFFS.remove(tmp); return false; }
+  if (SPIFFS.exists(path)) SPIFFS.remove(path);
+  return SPIFFS.rename(tmp, path);
+}
+
+void Entities::begin() {
+  _e = (Entity*)calloc(GW_ENTITIES, sizeof(Entity));
+  memset(_s, 0, sizeof(_s));
+  if (!_e) return;
+  for (int i = 0; i < GW_ENTITIES; i++) {
+    char path[24];
+    entDefaults(_e[i]);
+    entPath(i, path, sizeof(path));
+    if (loadFile(path, _e[i])) continue;
+    entPath(i, path, sizeof(path), true);       // power was cut between remove and rename
+    if (loadFile(path, _e[i])) saveFile(i, _e[i]);
+  }
+}
+
+/* ------------------------------------------------------------------ reading */
+
+bool Entities::get(int i, Entity& e, EntityState* s) const {
+  if (!_e || i < 0 || i >= GW_ENTITIES) return false;
+  GwLock l;
+  if (!_e[i].used) return false;
+  e = _e[i];
+  if (s) *s = _s[i];
+  return true;
+}
+
+int Entities::find(const char* kw) const {
+  if (!_e || !kw[0]) return -1;
+  GwLock l;
+  for (int i = 0; i < GW_ENTITIES; i++) if (_e[i].used && strcasecmp(_e[i].keyword, kw) == 0) return i;
+  return -1;
+}
+
+void Entities::topics(int i, char* st, size_t sz) const {
+  st[0] = 0;
+  if (!_e) return;
+  GwLock l;
+  if (_e[i].used) copyStr(st, sz, _e[i].state_topic);
+}
+
+static void upperAscii(char* s) { for (; *s; s++) if (*s >= 'a' && *s <= 'z') *s -= 32; }
+
+void Entities::format(int i, char* out, size_t sz, bool with_age) const {   // lock held
+  const Entity& e = _e[i];
+  const EntityState& s = _s[i];
+  if (!s.valid) { copyStr(out, sz, e.state_topic[0] ? "no state yet" : "no state"); return; }
+
+  const EntityValue* shown = nullptr;
+  bool bare = e.type != ENT_NUMBER && (s.is_num || !strcasecmp(s.text, "true") || !strcasecmp(s.text, "false"));
+  if (e.type == ENT_SENSOR || bare)   // the value table renames states: "on" -> OPEN, "1" -> ON
+    for (int k = 0; k < ENT_VALUES && !shown; k++) if (e.values[k].word[0] && valueIsCurrent(s, e.values[k])) shown = &e.values[k];
+
+  char v[48];
+  if (shown) { copyStr(v, sizeof(v), shown->word); upperAscii(v); }
+  else if (s.is_num) {
+    if (e.decimals <= 6) snprintf(v, sizeof(v), "%.*f", e.decimals, s.num); else copyStr(v, sizeof(v), s.text);
+    if (e.units[0]) {
+      bool tight = e.units[0] == '%' || (uint8_t)e.units[0] == 0xC2;   // "68°F", "40%", but "5 kWh"
+      size_t n = strlen(v);
+      snprintf(v + n, sizeof(v) - n, "%s%s", tight ? "" : " ", e.units);
+    }
+  } else { copyStr(v, sizeof(v), s.text); upperAscii(v); }
+
+  char note[24] = "";
+  uint32_t age = (millis() - s.last_ms) / 1000;
+  if (with_age && (e.stale_min && age > (uint32_t)e.stale_min * 60)) {
+    char a[8];
+    ageText(age, a, sizeof(a));
+    snprintf(note, sizeof(note), " (%s old)", a);
+  } else if (with_age && !mqttc.connected()) {
+    copyStr(note, sizeof(note), " (MQTT down)");
+  }
+  snprintf(out, sz, "%s%s", v, note);
+}
+
+bool Entities::stateText(int i, char* out, size_t sz, bool with_age) const {
+  out[0] = 0;
+  if (!_e || i < 0 || i >= GW_ENTITIES) return false;
+  GwLock l;
+  if (!_e[i].used) return false;
+  format(i, out, sz, with_age);
+  return _s[i].valid;
+}
+
+/* ------------------------------------------------------------------ MQTT in */
+
+void Entities::onMessage(const char* topic, const char* payload, size_t len) {
+  if (!_e) return;
+  JsonDocument d;
+  bool parsed = false, is_json = false;
+
+  for (int i = 0; i < GW_ENTITIES; i++) {
+    char key[48];
+    {
+      GwLock l;
+      if (!_e[i].used || !_e[i].state_topic[0] || !topicMatches(_e[i].state_topic, topic)) continue;
+      copyStr(key, sizeof(key), _e[i].json_key);
+    }
+    char text[32];
+    if (!key[0]) {
+      cleanText(text, sizeof(text), payload);
+    } else {
+      if (!parsed) { is_json = !deserializeJson(d, payload, len); parsed = true; }
+      if (!is_json) continue;
+      JsonVariantConst cur = d.as<JsonVariantConst>();
+      char* save;
+      for (char* tok = strtok_r(key, ".", &save); tok && !cur.isNull(); tok = strtok_r(NULL, ".", &save)) {
+        if (cur.is<JsonArrayConst>() && isdigit((unsigned char)tok[0])) cur = cur[atoi(tok)];
+        else cur = cur[(const char*)tok];
+      }
+      if (cur.isNull() || cur.is<JsonObjectConst>() || cur.is<JsonArrayConst>()) continue;   // key not in this message
+      cleanText(text, sizeof(text), cur.as<String>().c_str());
+    }
+    if (!text[0]) continue;
+
+    GwLock l;
+    EntityState& s = _s[i];
+    copyStr(s.text, sizeof(s.text), text);
+    s.is_num = parseNumber(text, s.num);
+    s.valid = true;
+    s.last_ms = millis();
+    s.updates++;
+    commands.onState(i, _e[i], s);
+  }
+}
+
+/* ------------------------------------------------------------------ telemetry */
+
+static void addLpp(CayenneLPP& lpp, uint8_t type, uint8_t ch, float v) {
+  switch (type) {
+    case MAP_TEMPERATURE:   lpp.addTemperature(ch, constrain(v, -3276.0f, 3276.0f)); break;
+    case MAP_HUMIDITY:      lpp.addRelativeHumidity(ch, constrain(v, 0.0f, 100.0f)); break;
+    case MAP_PRESSURE:      lpp.addBarometricPressure(ch, constrain(v, 0.0f, 6553.0f)); break;
+    case MAP_VOLTAGE:       lpp.addVoltage(ch, constrain(v, 0.0f, 655.0f)); break;
+    case MAP_CURRENT:       lpp.addCurrent(ch, constrain(v, 0.0f, 65.0f)); break;
+    case MAP_POWER:         lpp.addPower(ch, constrain(v, 0.0f, 65535.0f)); break;
+    case MAP_ENERGY:        lpp.addEnergy(ch, v < 0 ? 0 : v); break;
+    case MAP_PERCENTAGE:    lpp.addPercentage(ch, (uint32_t)constrain(v, 0.0f, 100.0f)); break;
+    case MAP_LUMINOSITY:    lpp.addLuminosity(ch, (uint32_t)constrain(v, 0.0f, 65535.0f)); break;
+    case MAP_ANALOG:        lpp.addAnalogInput(ch, constrain(v, -327.0f, 327.0f)); break;
+    case MAP_GENERIC:       lpp.addGenericSensor(ch, v < 0 ? 0 : v); break;
+    case MAP_DISTANCE:      lpp.addDistance(ch, v < 0 ? 0 : v); break;
+    case MAP_DIRECTION:     lpp.addDirection(ch, constrain(v, 0.0f, 360.0f)); break;
+    case MAP_CONCENTRATION: lpp.addConcentration(ch, (uint32_t)constrain(v, 0.0f, 65535.0f)); break;
+    case MAP_SWITCH:        lpp.addSwitch(ch, v != 0 ? 1 : 0); break;
+  }
+}
+
+void Entities::telemetry(const Requester* who, CayenneLPP& lpp) const {
+  if (!_e) return;
+  GwLock l;
+  for (int i = 0; i < GW_ENTITIES; i++) {
+    const Entity& e = _e[i];
+    const EntityState& s = _s[i];
+    if (!e.used || e.lpp_type == MAP_NONE || !s.valid) continue;
+    if (e.stale_min && millis() - s.last_ms > (uint32_t)e.stale_min * 60000UL) continue;
+    if (who ? !accessAllowed(e.read_level, e.people, *who) : e.read_level > LEVEL_GUEST) continue;
+    float v = s.num;
+    if (!s.is_num && !wordToBool(s.text, v)) continue;
+    addLpp(lpp, e.lpp_type, e.lpp_channel, v);
+  }
+}
+
+/* ------------------------------------------------------------------ OLED */
+
+static void toOledText(char* s) {   // UTF-8 degree sign -> the screen font's
+  char* o = s;
+  for (char* p = s; *p; p++) {
+    if ((uint8_t)*p == 0xC2 && (uint8_t)p[1] == 0xB0) { *o++ = (char)0xF8; p++; }
+    else if ((uint8_t)*p >= 0x80) { if (((uint8_t)*p & 0xC0) != 0x80) *o++ = '?'; }
+    else *o++ = *p;
+  }
+  *o = 0;
+}
+
+int Entities::oledPages(OledPage* pg, int max) const {
+  if (!_e) return 0;
+  GwLock l;
+  int n = 0;
+  for (int i = 0; i < GW_ENTITIES && n < max; i++) {
+    const Entity& e = _e[i];
+    if (!e.used || !e.oled || !e.state_topic[0]) continue;
+    char t[64];
+    copyStr(t, sizeof(t), e.name); toOledText(t); upperAscii(t); copyStr(pg[n].label, 16, t);   // leaves room for "12/32"
+    format(i, t, sizeof(t), false); toOledText(t); copyStr(pg[n].big, sizeof(pg[n].big), _s[i].valid ? t : "--");
+    if (_s[i].valid) {
+      char a[8];
+      ageText((millis() - _s[i].last_ms) / 1000, a, sizeof(a));
+      snprintf(pg[n].sub, sizeof(pg[n].sub), mqttc.connected() ? "updated %s ago" : "MQTT down, %s old", a);
+    } else copyStr(pg[n].sub, sizeof(pg[n].sub), "waiting for MQTT");
+    n++;
+  }
+  return n;
+}
+
+/* ------------------------------------------------------------------ web */
+
+String Entities::listJson() const {
+  JsonDocument d;
+  JsonArray a = d["entities"].to<JsonArray>();
+  Entity e;
+  EntityState s;
+  for (int i = 0; i < GW_ENTITIES; i++) {
+    if (!get(i, e, &s)) continue;     // one at a time: the mesh loop never waits for the whole table
+    char st[64];
+    stateText(i, st, sizeof(st));
+    JsonObject o = a.add<JsonObject>();
+    o["i"] = i;
+    o["keyword"] = e.keyword;
+    o["name"] = e.name;
+    o["type"] = typeName(e.type);
+    o["writable"] = (bool)e.writable;
+    o["read"] = e.read_level;
+    o["write"] = e.write_level;
+    o["guard"] = e.guard;
+    o["valid"] = s.valid;
+    o["state"] = st;
+    if (s.valid) o["age_s"] = (millis() - s.last_ms) / 1000;
+    if (e.writable) {
+      JsonArray w = o["words"].to<JsonArray>();
+      for (int k = 0; k < ENT_VALUES; k++) if (e.values[k].word[0]) w.add(e.values[k].word);
+      if (e.type == ENT_NUMBER) { o["min"] = e.num_min; o["max"] = e.num_max; }
+    }
+  }
+  String out;
+  serializeJson(d, out);
+  return out;
+}
+
+String Entities::entityJson(int i) const {
+  Entity e;
+  if (!get(i, e)) { entDefaults(e); }
+  JsonDocument d;
+  d["i"] = i;
+  d["used"] = (bool)e.used;
+  d["type"] = typeName(e.type);
+  d["keyword"] = e.keyword;
+  d["name"] = e.name;
+  d["state_topic"] = e.state_topic;
+  d["json_key"] = e.json_key;
+  d["cmd_topic"] = e.cmd_topic;
+  d["num_payload"] = e.num_payload;
+  d["num_min"] = e.num_min;
+  d["num_max"] = e.num_max;
+  d["units"] = e.units;
+  d["decimals"] = e.decimals == 255 ? -1 : (int)e.decimals;
+  d["writable"] = (bool)e.writable;
+  d["read_level"] = e.read_level;
+  d["write_level"] = e.write_level;
+  d["people"] = e.people;
+  d["guard"] = e.guard;
+  d["pin_set"] = e.pin[0] != 0;
+  d["timeout_s"] = e.timeout_s;
+  d["stale_min"] = e.stale_min;
+  d["oled"] = (bool)e.oled;
+  d["lpp_type"] = LPP_NAMES[e.lpp_type < MAP_TYPE_COUNT ? e.lpp_type : 0];
+  d["lpp_channel"] = e.lpp_channel;
+  JsonArray a = d["values"].to<JsonArray>();
+  for (int k = 0; k < ENT_VALUES; k++) {
+    if (!e.values[k].word[0]) continue;
+    JsonObject o = a.add<JsonObject>();
+    o["word"] = e.values[k].word;
+    o["payload"] = e.values[k].payload;
+    o["state"] = e.values[k].state;
+    o["guarded"] = (bool)e.values[k].guarded;
+  }
+  String out;
+  serializeJson(d, out);
+  return out;
+}
+
+static bool wordOk(const char* s) {   // letters, digits, _ and -
+  if (!*s) return false;
+  for (; *s; s++) if (!isalnum((unsigned char)*s) && *s != '_' && *s != '-') return false;
+  return true;
+}
+
+bool Entities::apply(const char* body, size_t len, String& err) {
+  if (!_e) { err = "out of memory"; return false; }
+  JsonDocument d;
+  if (deserializeJson(d, body, len)) { err = "bad JSON"; return false; }
+  int i = d["i"] | -1;
+  if (i == -1) {    // new: first free slot
+    GwLock l;
+    for (int k = 0; k < GW_ENTITIES; k++) if (!_e[k].used) { i = k; break; }
+    if (i < 0) { err = "All 32 entities are in use"; return false; }
+  }
+  if (i < 0 || i >= GW_ENTITIES) { err = "no such entity"; return false; }
+
+  Entity e;
+  entDefaults(e);
+  if (d["used"] | true) {
+    char old_pin[9] = "";
+    { GwLock l; if (_e[i].used) copyStr(old_pin, sizeof(old_pin), _e[i].pin); }
+    e.used = 1;
+    int t = indexOf(TYPE_NAMES, ENT_TYPE_COUNT, d["type"] | "switch");
+    if (t < 0) { err = "unknown type"; return false; }
+    e.type = t;
+    cleanText(e.keyword, sizeof(e.keyword), d["keyword"] | "");
+    for (char* p = e.keyword; *p; p++) *p = tolower((unsigned char)*p);
+    if (!wordOk(e.keyword)) { err = "Keyword: use letters, digits, - and _ (no spaces or dots)"; return false; }
+    for (const char* r : RESERVED) if (strcmp(r, e.keyword) == 0) { err = String("\"") + e.keyword + "\" is already a console command"; return false; }
+    int dup = find(e.keyword);
+    if (dup >= 0 && dup != i) { err = String("Keyword \"") + e.keyword + "\" is already used"; return false; }
+    cleanText(e.name, sizeof(e.name), d["name"] | "");
+    if (!e.name[0]) copyStr(e.name, sizeof(e.name), e.keyword);
+    cleanText(e.state_topic, sizeof(e.state_topic), d["state_topic"] | "");
+    cleanText(e.json_key, sizeof(e.json_key), d["json_key"] | "");
+    cleanText(e.cmd_topic, sizeof(e.cmd_topic), d["cmd_topic"] | "");
+    if (strlen(d["state_topic"] | "") >= sizeof(e.state_topic) || strlen(d["cmd_topic"] | "") >= sizeof(e.cmd_topic)) { err = "Topics can be up to 95 characters"; return false; }
+    cleanText(e.num_payload, sizeof(e.num_payload), d["num_payload"] | "");
+    cleanText(e.units, sizeof(e.units), d["units"] | "");
+    e.writable = (d["writable"] | false) && e.type != ENT_SENSOR;
+    e.read_level = constrain((int)(d["read_level"] | (int)LEVEL_ANYONE), 0, LEVEL_COUNT - 1);
+    e.write_level = constrain((int)(d["write_level"] | (int)LEVEL_LISTED), 0, LEVEL_COUNT - 1);
+    e.people = d["people"] | 0xFFFF;
+    e.guard = constrain((int)(d["guard"] | 0), 0, 2);
+    int dec = d["decimals"] | -1;
+    e.decimals = dec < 0 ? 255 : (dec > 6 ? 6 : dec);
+    e.oled = d["oled"] | true;
+    e.timeout_s = constrain((int)(d["timeout_s"] | 8), 2, 60);
+    e.stale_min = constrain((int)(d["stale_min"] | 0), 0, 10080);
+    e.num_min = d["num_min"] | 0.0f;
+    e.num_max = d["num_max"] | 100.0f;
+    int lt = indexOf(LPP_NAMES, MAP_TYPE_COUNT, d["lpp_type"] | "none");
+    e.lpp_type = lt < 0 ? 0 : lt;
+    int ch = d["lpp_channel"] | 0;
+    if (e.lpp_type != MAP_NONE) {
+      if (ch < 2 || ch > 255) { err = "Telemetry channel must be 2-255 (1 is the node itself)"; return false; }
+      GwLock l;
+      for (int k = 0; k < GW_ENTITIES; k++)
+        if (k != i && _e[k].used && _e[k].lpp_type == e.lpp_type && _e[k].lpp_channel == ch) {
+          err = String("Telemetry channel ") + ch + " already has a " + LPP_NAMES[e.lpp_type] + " (" + _e[k].keyword + ")"; return false;
+        }
+    }
+    e.lpp_channel = constrain(ch, 0, 255);
+
+    int n = 0;
+    for (JsonObjectConst o : d["values"].as<JsonArrayConst>()) {
+      if (n >= ENT_VALUES) break;
+      EntityValue& v = e.values[n];
+      cleanText(v.word, sizeof(v.word), o["word"] | "");
+      if (!v.word[0]) continue;
+      for (char* p = v.word; *p; p++) *p = tolower((unsigned char)*p);
+      if (!wordOk(v.word)) { err = String("Value \"") + v.word + "\": use letters, digits, - and _"; return false; }
+      for (int k = 0; k < n; k++) if (strcmp(e.values[k].word, v.word) == 0) { err = String("Value \"") + v.word + "\" is listed twice"; return false; }
+      if (strlen(o["payload"] | "") >= sizeof(v.payload)) { err = "Payloads can be up to 47 characters"; return false; }
+      cleanText(v.payload, sizeof(v.payload), o["payload"] | "");
+      cleanText(v.state, sizeof(v.state), o["state"] | "");
+      v.guarded = o["guarded"] | false;
+      if (e.writable && !v.payload[0]) { err = String("Value \"") + v.word + "\" needs a payload"; return false; }
+      n++;
+    }
+
+    if (!e.state_topic[0] && e.type == ENT_SENSOR) { err = "A sensor needs a state topic"; return false; }
+    if (!e.writable && !e.state_topic[0]) { err = "Add a state topic, or allow control and add a command topic"; return false; }
+    if (e.writable) {
+      if (!e.cmd_topic[0]) { err = "Control needs a command topic"; return false; }
+      if (strpbrk(e.cmd_topic, "+#")) { err = "The command topic can't contain + or #"; return false; }
+      if (e.state_topic[0] && topicMatches(e.state_topic, e.cmd_topic)) {
+        err = "Command and state topics must differ, or a command would confirm itself"; return false;
+      }
+      if (n == 0 && e.type != ENT_NUMBER) { err = "Control needs at least one value"; return false; }
+      if (e.type == ENT_NUMBER && !(e.num_min < e.num_max)) { err = "Minimum must be below maximum"; return false; }
+      if (e.num_payload[0] && !strstr(e.num_payload, "{value}")) { err = "The number payload needs {value} in it"; return false; }
+    }
+    if (e.guard == GUARD_PIN) {
+      const char* p = d["pin"] | "";
+      if (!p[0]) p = old_pin;    // blank = keep
+      size_t pl = strlen(p);
+      for (size_t k = 0; k < pl; k++) if (!isdigit((unsigned char)p[k])) pl = 0;
+      if (pl < 4 || pl > 8) { err = "PIN must be 4 to 8 digits"; return false; }
+      copyStr(e.pin, sizeof(e.pin), p);
+    }
+  }
+
+  // flash first, without the lock: the mesh loop must not wait for it
+  if (!saveFile(i, e)) { err = "Couldn't save to flash"; return false; }
+  {
+    GwLock l;
+    bool same_source = _e[i].used && e.used && strcmp(_e[i].state_topic, e.state_topic) == 0 && strcmp(_e[i].json_key, e.json_key) == 0;
+    _e[i] = e;
+    if (!same_source) memset(&_s[i], 0, sizeof(_s[i]));
+    commands.cancelEntity(i);
+  }
+  if (!e.used) botsForgetEntity(i);   // the slot may be reused: don't leave it exposed on a channel
+  mqttc.resubscribe();
+  return true;
+}

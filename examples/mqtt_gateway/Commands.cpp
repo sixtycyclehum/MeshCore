@@ -1,0 +1,360 @@
+#include "Commands.h"
+#include "Gateway.h"
+#include "Mqtt.h"
+
+#include <esp_random.h>
+
+Commands commands;
+
+#define CONFIRM_WINDOW_MS   60000UL
+#define ALREADY_WAIT_MS     1500UL    // it was in that state already: give it this long to object
+#define QUEUE_LIMIT_MS      3000UL    // not handed to the broker by then: give up, never send late
+#define BUTTON_TYPE(e)      ((e).type == ENT_BUTTON)
+
+static uint32_t requesterId(const Requester& r) {
+  if (r.src == SRC_CHANNEL) return 0x100 + r.bot;
+  return r.has_key ? fnv1a(r.key, 32) : (uint32_t)r.src;
+}
+
+static void numText(float v, char* out, size_t sz) {   // 68, 68.5
+  snprintf(out, sz, "%.2f", v);
+  char* z = out + strlen(out) - 1;
+  while (*z == '0') *z-- = 0;
+  if (*z == '.') *z = 0;
+  if (!strcmp(out, "-0")) copyStr(out, sz, "0");
+}
+
+static void valueWords(const Entity& e, char* out, size_t sz, const char* sep) {   // "on/off/60-80"
+  out[0] = 0;
+  size_t n = 0;
+  for (int k = 0; k < ENT_VALUES && n < sz; k++)
+    if (e.values[k].word[0]) n += snprintf(out + n, sz - n, "%s%s", n ? sep : "", e.values[k].word);
+  if (e.type == ENT_NUMBER && n < sz) {
+    char a[16], b[16];
+    numText(e.num_min, a, sizeof(a));
+    numText(e.num_max, b, sizeof(b));
+    snprintf(out + n, sz - n, "%s%s-%s", n ? sep : "", a, b);
+  }
+}
+
+/* ------------------------------------------------------------------ list */
+
+void Commands::help(const Requester& r, int page, char* out, size_t sz) {
+  size_t max = r.max_len < sz ? r.max_len : sz - 1;
+  if (page < 1) page = 1;
+  const size_t room = max > 24 ? max - 12 : max;     // keep space for " (list 2)"
+  int pg = 1;
+  size_t n = 0;
+  bool any = false, more = false;
+  out[0] = 0;
+  Entity e;
+  for (int i = 0; i < GW_ENTITIES; i++) {
+    if (!entities.get(i, e)) continue;
+    bool rd = e.state_topic[0] && mayRead(i, e.read_level, e.people, r);
+    bool wr = e.writable && mayWrite(i, e.write_level, e.people, r);
+    if (!rd && !wr) continue;
+    any = true;
+    char item[100], words[70];
+    if (wr) { valueWords(e, words, sizeof(words), "/"); snprintf(item, sizeof(item), "%s.%s", e.keyword, words); }
+    else copyStr(item, sizeof(item), e.keyword);
+    size_t il = strlen(item) + (n ? 2 : 6);
+    if (n && n + il > room) {           // page full
+      if (pg == page) { more = true; break; }
+      pg++; n = 0; out[0] = 0; il = strlen(item) + 6;
+    }
+    n += snprintf(out + n, sz - n, "%s%s", n ? ", " : "Send: ", item);
+    if (n >= sz) n = sz - 1;
+  }
+  if (!any) { copyStr(out, sz, "Nothing is available to you here"); return; }
+  if (more) snprintf(out + n, sz - n, " (list %d)", page + 1);
+  utf8Trim(out, max);
+}
+
+/* ------------------------------------------------------------------ requests */
+
+CmdResult Commands::submit(const Requester& r, const ReplyTo& to, const char* text, char* reply, size_t sz) {
+  reply[0] = 0;
+  while (*text == ' ') text++;
+  if (*text == '!' || *text == '/') text++;
+
+  char buf[64];
+  if (strlen(text) >= sizeof(buf)) return CMD_NOT_MINE;
+  cleanText(buf, sizeof(buf), text);
+  for (char* p = buf; *p; p++) *p = tolower((unsigned char)*p);
+
+  char* arg = strchr(buf, ' ');
+  if (arg) { *arg++ = 0; while (*arg == ' ') arg++; } else arg = buf + strlen(buf);
+  char* word = buf;
+
+  bool is_list = !strcmp(word, "list") || !strcmp(word, "help");
+  bool is_yes = !strcmp(word, "yes");
+  bool digits = *arg != 0;
+  for (char* p = arg; *p; p++) if (!isdigit((unsigned char)*p)) digits = false;
+  if (*arg && !digits) return CMD_NOT_MINE;                       // "door is stuck" is just conversation
+  if (is_yes && !*arg) return CMD_NOT_MINE;
+
+  char* value = nullptr;
+  int idx = -1;
+  if (!is_list && !is_yes) {
+    size_t wl = strlen(word);
+    value = strchr(word, '.');
+    if (value) *value++ = 0;                                      // first dot only: "thermostat.68.5"
+    else if (wl && word[wl - 1] == '?') word[wl - 1] = 0;
+    idx = entities.find(word);
+    if (idx < 0) return CMD_NOT_MINE;
+    if (!value && *arg) return CMD_NOT_MINE;
+    if (value && !*value) return CMD_NOT_MINE;                    // "door." ends a sentence
+  }
+
+  bool first;
+  if (!accessLog.rateOk(r, first)) {
+    if (first) { accessLog.add(r, value ? text : word, LOG_LIMITED); copyStr(reply, sz, "Too many requests, wait a minute"); return CMD_REPLY; }
+    return CMD_SILENT;
+  }
+
+  if (is_list) { help(r, *arg ? atoi(arg) : 1, reply, sz); return CMD_REPLY; }
+
+  if (is_yes) {
+    Pending p;
+    bool found = false;
+    {
+      GwLock l;
+      for (int i = 0; i < 4; i++) {
+        Pending& q = _pend[i];
+        if (q.used && millis() - q.at > CONFIRM_WINDOW_MS) q.used = false;
+        if (q.used && q.key == requesterId(r) && q.code == atoi(arg)) { p = q; q.used = false; found = true; break; }
+      }
+    }
+    if (!found) { copyStr(reply, sz, "Nothing to confirm (codes last 60 s)"); return r.src == SRC_CHANNEL ? CMD_SILENT : CMD_REPLY; }
+    return set(r, to, p.ent, p.value, "", true, reply, sz);
+  }
+
+  if (value) return set(r, to, idx, value, arg, false, reply, sz);
+
+  // read
+  Entity e;
+  if (!entities.get(idx, e)) return CMD_NOT_MINE;
+  if (!mayRead(idx, e.read_level, e.people, r)) {
+    if (r.src == SRC_CHANNEL) return CMD_SILENT;                  // not offered here: don't even say it exists
+    snprintf(reply, sz, "%s: not allowed", e.name);
+    return CMD_REPLY;
+  }
+  if (!e.state_topic[0]) {
+    char w[70];
+    valueWords(e, w, sizeof(w), "/");
+    snprintf(reply, sz, "%s has no state. Send %s.%s", e.name, e.keyword, w);
+    return CMD_REPLY;
+  }
+  char st[64];
+  entities.stateText(idx, st, sizeof(st), true);
+  snprintf(reply, sz, "%s: %s", e.name, st);
+  return CMD_REPLY;
+}
+
+CmdResult Commands::set(const Requester& r, const ReplyTo& to, int idx, const char* value, const char* pin, bool confirmed, char* reply, size_t sz) {
+  Entity e;
+  EntityState s;
+  if (!entities.get(idx, e, &s)) { copyStr(reply, sz, "That's gone"); return CMD_REPLY; }
+  char what[32];
+  snprintf(what, sizeof(what), "%s.%s", e.keyword, value);        // the PIN never gets into the log
+
+  if (!e.writable) {
+    if (!mayRead(idx, e.read_level, e.people, r)) return CMD_SILENT;
+    snprintf(reply, sz, "%s is read-only", e.name);
+    return CMD_REPLY;
+  }
+  if (!mayWrite(idx, e.write_level, e.people, r)) {
+    accessLog.add(r, what, LOG_DENIED);
+    if (r.src == SRC_CHANNEL && !(r.exposed & (1UL << idx))) return CMD_SILENT;
+    snprintf(reply, sz, "%s: not allowed%s", e.name, r.src == SRC_CHANNEL ? " from this channel" : "");
+    return CMD_REPLY;
+  }
+  bool over_mesh = r.src != SRC_WEB && r.src != SRC_SERIAL;
+  if (over_mesh && gateway.defaultPassword()) {
+    accessLog.add(r, what, LOG_DENIED);
+    copyStr(reply, sz, "Control is off until the default admin password is changed");
+    return CMD_REPLY;
+  }
+
+  const EntityValue* v = Entities::findValue(e, value);
+  float num = 0;
+  bool is_number = !v && e.type == ENT_NUMBER && parseNumber(value, num);
+  if (!v && !(is_number && num >= e.num_min && num <= e.num_max)) {
+    char w[90];
+    valueWords(e, w, sizeof(w), ", ");
+    snprintf(reply, sz, "%s: use %s", e.name, w);
+    return CMD_REPLY;
+  }
+
+  AccessLog::Fresh fr = accessLog.checkFresh(r, what);
+  if (fr != AccessLog::FRESH_OK) {
+    accessLog.add(r, what, LOG_REPLAY);
+    if (fr == AccessLog::FRESH_REPLAY) return CMD_SILENT;         // likely a recording played back: say nothing
+    snprintf(reply, sz, "%s: refused, your device's clock and mine differ by over 10 min", e.name);
+    return CMD_REPLY;
+  }
+
+  // PIN / confirm. The web page already asked, behind the admin password.
+  bool guarded = e.guard != GUARD_NONE && (v ? v->guarded : true) && r.src != SRC_WEB && r.src != SRC_SERIAL;
+  if (guarded && e.guard == GUARD_PIN) {
+    uint32_t wait = accessLog.lockedFor(r);
+    if (wait) {
+      accessLog.add(r, what, LOG_LOCKED_OUT);
+      char a[8];
+      ageText(wait, a, sizeof(a));
+      snprintf(reply, sz, "%s: too many wrong PINs, try in %s", e.name, a);
+      return CMD_REPLY;
+    }
+    if (!pin[0]) { snprintf(reply, sz, "%s needs a PIN: %s.%s <PIN>", e.name, e.keyword, value); return CMD_REPLY; }
+    bool ok = strcmp(pin, e.pin) == 0;
+    accessLog.pinResult(r, ok);
+    if (!ok) {
+      accessLog.add(r, what, LOG_BAD_PIN);
+      snprintf(reply, sz, "%s: wrong PIN", e.name);
+      return CMD_REPLY;
+    }
+  } else if (guarded && !confirmed) {
+    GwLock l;
+    int slot = 0;
+    for (int i = 0; i < 4; i++) {
+      if (!_pend[i].used || millis() - _pend[i].at > CONFIRM_WINDOW_MS || _pend[i].key == requesterId(r)) { slot = i; break; }
+      if (millis() - _pend[i].at > millis() - _pend[slot].at) slot = i;
+    }
+    Pending& p = _pend[slot];
+    p.used = true;
+    p.key = requesterId(r);
+    p.ent = idx;
+    copyStr(p.value, sizeof(p.value), value);
+    p.code = 10 + esp_random() % 90;
+    p.at = millis();
+    accessLog.add(r, what, LOG_ASKED);
+    snprintf(reply, sz, "%s: send \"yes %d\" within 60 s to %s", e.name, p.code, value);
+    return CMD_REPLY;
+  }
+
+  if (!mqttc.connected()) {
+    accessLog.add(r, what, LOG_NOT_SENT);
+    snprintf(reply, sz, "%s: NOT sent, MQTT is down", e.name);
+    return CMD_REPLY;
+  }
+
+  GwLock l;
+  int slot = -1;
+  for (int i = 0; i < 6; i++) {
+    if (_jobs[i].state == JOB_FREE) { if (slot < 0) slot = i; }
+    else if (_jobs[i].state != JOB_DONE && _jobs[i].ent == idx) { snprintf(reply, sz, "%s: still busy with the last command", e.name); return CMD_REPLY; }
+  }
+  if (slot < 0) { copyStr(reply, sz, "Busy, try again"); return CMD_REPLY; }
+  Job& j = _jobs[slot];
+  memset(&j, 0, sizeof(j));
+  j.ent = idx;
+  j.timeout_s = e.timeout_s;
+  j.has_state = e.state_topic[0] && !BUTTON_TYPE(e);
+  j.is_number = is_number;
+  j.number = num;
+  if (v) { j.value = *v; j.any_update = strcmp(v->state, "*") == 0; }
+  copyStr(j.keyword, sizeof(j.keyword), e.keyword);
+  if (is_number) {
+    char n[20];
+    numText(num, n, sizeof(n));
+    const char* t = e.num_payload[0] ? strstr(e.num_payload, "{value}") : nullptr;
+    if (t) snprintf(j.payload, sizeof(j.payload), "%.*s%s%s", (int)(t - e.num_payload), e.num_payload, n, t + 7);
+    else copyStr(j.payload, sizeof(j.payload), n);
+  } else copyStr(j.payload, sizeof(j.payload), v->payload);
+  j.who = r;
+  j.to = to;
+  j.since = millis();
+  j.log_id = accessLog.add(r, what, LOG_SENT);
+  j.state = JOB_QUEUED;
+  return CMD_PENDING;
+}
+
+/* ------------------------------------------------------------------ jobs */
+
+void Commands::finish(Job& j, LogResult res, const char* text) {   // lock held
+  if (j.state == JOB_DONE || j.state == JOB_FREE) return;
+  copyStr(j.reply, sizeof(j.reply), text);
+  j.state = JOB_DONE;
+  accessLog.update(j.log_id, res);
+}
+
+bool Commands::takePublish(int& job, char* topic, size_t tsz, char* payload, size_t psz) {
+  GwLock l;
+  for (int i = 0; i < 6; i++) {
+    Job& j = _jobs[i];
+    if (j.state != JOB_QUEUED) continue;
+    Entity e;
+    EntityState s;
+    if (!entities.get(j.ent, e, &s) || strcmp(e.keyword, j.keyword) != 0) { finish(j, LOG_NOT_SENT, "not sent"); continue; }
+    copyStr(topic, tsz, e.cmd_topic);
+    copyStr(payload, psz, j.payload);
+    j.already = j.has_state && !j.any_update && Entities::matches(e, s, j.is_number ? nullptr : &j.value, j.is_number, j.number);
+    j.updates = s.updates;
+    j.state = JOB_PUBLISHING;
+    job = i;
+    return true;
+  }
+  return false;
+}
+
+void Commands::published(int job, bool ok) {
+  GwLock l;
+  Job& j = _jobs[job];
+  if (j.state != JOB_PUBLISHING) return;
+  j.since = millis();
+  if (!ok) finish(j, LOG_NOT_SENT, "NOT sent, MQTT is down");
+  else if (!j.has_state) finish(j, LOG_SENT, "sent");
+  else j.state = JOB_SENT;
+}
+
+void Commands::onState(int ent, const Entity& e, const EntityState& s) {
+  for (int i = 0; i < 6; i++) {
+    Job& j = _jobs[i];
+    if (j.state != JOB_SENT || j.ent != ent) continue;
+    if (j.any_update || Entities::matches(e, s, j.is_number ? nullptr : &j.value, j.is_number, j.number)) {
+      char st[64];
+      entities.stateText(ent, st, sizeof(st));
+      finish(j, LOG_CONFIRMED, st);
+    } else j.already = false;       // it moved away from the state we wanted
+  }
+}
+
+void Commands::cancelEntity(int ent) {
+  GwLock l;
+  for (int i = 0; i < 6; i++) if (_jobs[i].ent == ent && _jobs[i].state != JOB_FREE)
+    finish(_jobs[i], _jobs[i].state == JOB_SENT ? LOG_UNCONFIRMED : LOG_NOT_SENT, "settings changed, check it");
+  for (int i = 0; i < 4; i++) if (_pend[i].ent == ent) _pend[i].used = false;
+}
+
+bool Commands::poll(Requester& r, ReplyTo& to, char* reply, size_t sz) {
+  GwLock l;
+  for (int i = 0; i < 6; i++) {
+    Job& j = _jobs[i];
+    if (j.state == JOB_FREE) continue;
+    uint32_t t = millis() - j.since;
+    if (j.state == JOB_QUEUED && t > QUEUE_LIMIT_MS) finish(j, LOG_NOT_SENT, "NOT sent, MQTT is down");
+    if (j.state == JOB_SENT) {
+      char st[64];
+      if (j.already && t > ALREADY_WAIT_MS) {
+        entities.stateText(j.ent, st, sizeof(st));
+        char m[80];
+        snprintf(m, sizeof(m), "sent, it already said %s", st);   // nothing new came back, so don't claim it did
+        finish(j, LOG_SENT, m);
+      } else if (t > (uint32_t)j.timeout_s * 1000UL) {
+        bool known = entities.stateText(j.ent, st, sizeof(st));
+        char m[80];
+        snprintf(m, sizeof(m), known ? "sent but NOT confirmed, still says %s" : "sent but NOT confirmed", st);
+        finish(j, LOG_UNCONFIRMED, m);
+      }
+    }
+    if (j.state != JOB_DONE) continue;
+    Entity e;
+    const char* name = entities.get(j.ent, e) ? e.name : j.keyword;
+    snprintf(reply, sz, "%s: %s", name, j.reply);
+    r = j.who;
+    to = j.to;
+    j.state = JOB_FREE;
+    return true;
+  }
+  return false;
+}

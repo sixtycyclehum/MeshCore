@@ -53,6 +53,7 @@ struct GatewayConfig {
   uint16_t ha_port;
   char     ha_host[64];
   char     ha_token[256];
+  uint8_t  oled_control;       // holding PRG on an entity's page switches it
   // ---- append new fields below; saved settings are laid over the defaults ----
 };
 

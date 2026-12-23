@@ -19,7 +19,7 @@ RTC_NOINIT_ATTR static LogStore rtc_log;
 /* ------------------------------------------------------------------ levels */
 
 bool accessAllowed(uint8_t level, uint16_t people, const Requester& r) {
-  if (r.src == SRC_WEB || r.src == SRC_SERIAL) return true;      // already past the admin password / holding the board
+  if (isLocal(r.src)) return true;
   if (level == LEVEL_ANYONE) return true;
   if (r.src == SRC_CHANNEL) return false;                        // can't tell who it is
   if (r.admin || level == LEVEL_GUEST) return true;
@@ -141,7 +141,7 @@ AccessLog::Limit& AccessLog::limit(const Requester& r) {   // lock held
 
 bool AccessLog::rateOk(const Requester& r, bool& first) {
   first = false;
-  if (r.src == SRC_WEB || r.src == SRC_SERIAL) return true;
+  if (isLocal(r.src)) return true;
   GwLock l;
   Limit& m = limit(r);
   uint32_t now = millis();
@@ -175,7 +175,7 @@ void AccessLog::pinResult(const Requester& r, bool ok) {
 /* ------------------------------------------------------------------ replay guard */
 
 AccessLog::Fresh AccessLog::checkFresh(const Requester& r, const char* text) {
-  if (r.src == SRC_WEB || r.src == SRC_SERIAL) return FRESH_OK;
+  if (isLocal(r.src)) return FRESH_OK;
   uint32_t now = clockNow(), high;
   {
     GwLock l;
@@ -217,6 +217,7 @@ uint32_t AccessLog::add(const Requester& r, const char* what, LogResult res) {
   GwLock l;
   if (r.src == SRC_WEB) copyStr(e.who, sizeof(e.who), "web page");
   else if (r.src == SRC_SERIAL) copyStr(e.who, sizeof(e.who), "serial console");
+  else if (r.src == SRC_BUTTON) copyStr(e.who, sizeof(e.who), "button on the board");
   else if (r.src == SRC_CHANNEL) snprintf(e.who, sizeof(e.who), "%.18s on %.14s", r.name[0] ? r.name : "?", r.channel);
   else {
     int p = personIndex(r.key);
@@ -250,7 +251,7 @@ bool AccessLog::last(LogEntry& e) const {
 String AccessLog::logJson() const {
   JsonDocument d;
   JsonArray a = d["log"].to<JsonArray>();
-  static const char* SRC[] = { "channel", "DM", "command line", "web", "serial" };
+  static const char* SRC[] = { "channel", "DM", "command line", "web", "serial", "button" };
   {
     GwLock l;
     for (uint32_t k = 0; k < LOG_SLOTS; k++) {
@@ -260,7 +261,7 @@ String AccessLog::logJson() const {
       JsonObject o = a.add<JsonObject>();
       o["id"] = e.id;
       o["time"] = e.epoch;
-      o["src"] = SRC[e.src < 5 ? e.src : 0];
+      o["src"] = SRC[e.src < 6 ? e.src : 0];
       o["who"] = String(e.who);     // copied: the document is serialized after the lock is gone
       o["what"] = String(e.what);
       o["result"] = resultName(e.result);

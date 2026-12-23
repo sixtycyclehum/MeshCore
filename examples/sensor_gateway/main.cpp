@@ -236,6 +236,10 @@ protected:
       gateway.cliDone(to.cli_id, text);
     } else if (r.src == SRC_SERIAL) {
       Serial.print("  -> "); Serial.println(text);
+    } else if (r.src == SRC_BUTTON) {
+#ifdef DISPLAY_CLASS
+      ui_task.showResult(text);
+#endif
     } else if (r.src == SRC_CHANNEL) {
       Bot b;
       if (to.bot >= 0 && bot_ready[to.bot] && botGet(to.bot, b)) sendGroupText(bot_ch[to.bot], text, 300, scope);

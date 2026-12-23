@@ -104,7 +104,7 @@ With it on, the node shows up in Home Assistant by itself.
   guests may read.
 - MQTT messages over 2 KB are ignored.
 - Hashtag channels are always lower case, as in the apps.
-- Screen: PRG wakes it, hold PRG to power off.
+- Screen: press PRG to wake it, then to step through your entities. Hold PRG to switch the one showing (the bottom line says what it will do). On the Wi-Fi page, holding it powers off. Anyone at the board can do this; untick it under Settings > Screen if that matters.
 - Rescue over serial: `wifi ssid <name>`, `wifi pass <password>`, `wifi apply`. Also `wifi`, `mqtt`, `ver`.
 - From an admin's Command Line: `mqtt host <ip[:port]>`, `mqtt user`, `mqtt pass`, `mqtt on|off`, `mqtt apply`,
   `bot <1-8> on|off`, `ver gateway`. Entities and bots are set up on the web page. Mesh settings can

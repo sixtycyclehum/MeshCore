@@ -124,6 +124,7 @@ static void setDefaults(GatewayConfig& c) {
   c.oled_scroll_min = 3;
   c.oled_dim = 40;
   c.ha_port = 8123;
+  c.oled_control = 1;
 }
 
 void configLoad() {
@@ -163,6 +164,7 @@ String configJson() {
   d["oled_page_s"] = c.oled_page_s;
   d["oled_scroll_min"] = c.oled_scroll_min;
   d["oled_dim"] = c.oled_dim;
+  d["oled_control"] = (bool)c.oled_control;
   String out;
   serializeJson(d, out);
   return out;
@@ -223,6 +225,7 @@ bool configApply(const char* body, size_t len, String& err) {
   c.oled_info_s = takeInt(d, "oled_info_s", c.oled_info_s, 1, 255);
   c.oled_page_s = takeInt(d, "oled_page_s", c.oled_page_s, 1, 60);
   c.oled_scroll_min = takeInt(d, "oled_scroll_min", c.oled_scroll_min, 0, 240);
+  c.oled_control = takeInt(d, "oled_control", c.oled_control, 0, 1);
   c.oled_dim = takeInt(d, "oled_dim", c.oled_dim, 1, 255);
 
   c.ha_enabled = takeInt(d, "ha_enabled", c.ha_enabled, 0, 1);

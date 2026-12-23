@@ -3,6 +3,7 @@
 #include <Arduino.h>
 #include <Wire.h>
 #include <helpers/CommonCLI.h>
+#include "../Commands.h"
 #include "../Config.h"
 #include "../Entities.h"
 #include "../Net.h"
@@ -13,6 +14,11 @@
 
 #define BOOT_SCREEN_MILLIS   4000   // 4 seconds
 #define POWEROFF_DELAY       3000
+#define HOLD_MILLIS          900
+#define HOLD_SHOW_MILLIS     200    // a normal press doesn't flash the progress bar
+#define DEBOUNCE_MILLIS      25
+#define BROWSE_MILLIS        20000  // back to scrolling after this long without a press
+#define CONFIRM_MILLIS       8000
 #define FULL_CONTRAST        0xCF   // SSD1306 power-on default
 
 // 'meshcore', 128x13px
@@ -33,7 +39,6 @@ static const uint8_t meshcore_logo [] PROGMEM = {
 };
 
 void UITask::begin(NodePrefs* node_prefs, const char* build_date, const char* firmware_version, const char* role_lbl) {
-  _prevBtnState = HIGH;
   _started_at = millis();
   _auto_off = millis() + 60000;
   _node_prefs = node_prefs;
@@ -70,9 +75,148 @@ void UITask::startCycle() {
   setContrast(FULL_CONTRAST);
   _phase = PH_INFO;
   _phase_start = millis();
-  _page = 0;
+  _ent = -1;
+  _confirm_ent = -1;
   _next_refresh = 0;   // redraw now
 }
+
+/* ------------------------------------------------------------------ pages */
+
+static OledPage pages[GW_ENTITIES];
+
+// position of the page showing `ent`, or of the first one after it
+static int pageFor(int n, int ent) {
+  for (int i = 0; i < n; i++) if (pages[i].ent >= ent) return i;
+  return 0;
+}
+
+void UITask::browse(int ent) {
+  setContrast(FULL_CONTRAST);
+  _phase = PH_BROWSE;
+  _ent = ent;
+  _confirm_ent = -1;
+  _next_refresh = 0;
+}
+
+void UITask::nextPage() {
+  int n = entities.oledPages(pages, GW_ENTITIES, true);
+  if (_phase == PH_INFO) { browse(n ? pages[0].ent : -1); return; }
+  for (int i = 0; i < n; i++) if (pages[i].ent > _ent) { browse(pages[i].ent); return; }
+  startCycle();        // past the last one: the info page again
+}
+
+/* ------------------------------------------------------------------ holding PRG */
+
+void UITask::toast(const char* text, unsigned long ms) {
+  copyStr(_toast, sizeof(_toast), text);
+  _toast_until = millis() + ms;
+  _toast_ent = _ent;
+  _next_refresh = 0;
+}
+
+void UITask::showResult(const char* text) {
+  _waiting = false;
+  if (_ent != _act_ent) {                      // moved on meanwhile: say what it's about, name and all
+    if (_ent >= 0) toast(text, 5000);
+    return;
+  }
+  const char* tail = strstr(text, ": ");
+  tail = tail ? tail + 2 : text;
+  char st[64];
+  entities.stateText(_ent, st, sizeof(st));
+  if (strcmp(tail, st) == 0) { _toast_until = 0; _next_refresh = 0; return; }   // the page itself shows it
+  toast(tail, 5000);
+}
+
+bool UITask::confirming(const char* word) const {
+  return _confirm_ent == _ent && _ent >= 0 && (long)(_confirm_until - millis()) > 0 && strcmp(_confirm_word, word) == 0;
+}
+
+void UITask::act(const char* word) {
+  Entity e;
+  if (!entities.get(_ent, e)) return;
+  _act_ent = _ent;
+  Requester r;
+  ReplyTo to;
+  memset(&r, 0, sizeof(r));
+  memset(&to, 0, sizeof(to));
+  r.src = SRC_BUTTON;
+  r.bot = to.bot = -1;
+  r.max_len = 80;
+  char cmd[32], reply[100];
+  snprintf(cmd, sizeof(cmd), "%s.%s", e.keyword, word);
+  CmdResult res = commands.submit(r, to, cmd, reply, sizeof(reply));
+  if (res == CMD_PENDING) { _waiting = true; toast("Sending...", 65000); }
+  else if (res == CMD_REPLY) showResult(reply);
+}
+
+void UITask::hold() {
+  if (_phase == PH_INFO) {
+    Serial.println("Powering Off");
+    _powering_off_at = millis() + POWEROFF_DELAY;
+    _next_refresh = 0;
+    return;
+  }
+  if (_phase != PH_BROWSE || !gw_cfg.oled_control || _waiting) return;
+  char word[12];
+  Entities::Hold h = entities.holdAction(_ent, word, sizeof(word));
+  if (strcmp(word, _hold_word) != 0) return;   // it changed while PRG was down: not what they meant any more
+  switch (h) {
+    case Entities::HOLD_NOTHING: return;
+    case Entities::HOLD_PIN:     toast("Needs a PIN: use the mesh or web page", 4000); return;
+    case Entities::HOLD_UNSURE:  toast("Can't tell its state, so not touching it", 4000); return;
+    case Entities::HOLD_CONFIRM:
+      if (!confirming(word)) {
+        _confirm_ent = _ent;
+        copyStr(_confirm_word, sizeof(_confirm_word), word);
+        _confirm_until = millis() + CONFIRM_MILLIS;
+        _next_refresh = 0;
+        return;
+      }
+      break;
+    default: break;
+  }
+  _confirm_ent = -1;
+  act(word);
+}
+
+int UITask::holdPercent() const {
+  if (!_btn || _btn_used) return 0;
+  unsigned long t = millis() - _btn_down_at;
+  if (t < HOLD_SHOW_MILLIS) return 0;
+  if (_phase == PH_BROWSE) {
+    char w[12];
+    if (!gw_cfg.oled_control || _waiting || entities.holdAction(_ent, w, sizeof(w)) == Entities::HOLD_NOTHING) return 0;
+  } else if (_phase != PH_INFO) return 0;
+  return t >= HOLD_MILLIS ? 100 : (int)((t - HOLD_SHOW_MILLIS) * 100 / (HOLD_MILLIS - HOLD_SHOW_MILLIS));
+}
+
+void UITask::checkButton() {
+#if defined(PIN_USER_BTN) && defined(DISPLAY_CLASS)
+  unsigned long now = millis();
+  bool raw = user_btn.isPressed();
+  if (raw != _btn_raw) { _btn_raw = raw; _btn_raw_at = now; }
+  if (raw != _btn && now - _btn_raw_at >= DEBOUNCE_MILLIS) {
+    _btn = raw;
+    _last_input = now;
+    if (_btn) {
+      _btn_down_at = now;
+      _btn_used = false;
+      if (_powering_off_at) { _powering_off_at = 0; startCycle(); _btn_used = true; }            // changed your mind
+      else if (_phase == PH_OFF || _phase == PH_BOOT) { startCycle(); _btn_used = true; }        // only wakes it
+      else if (_phase == PH_SCROLL) browse(_ent);                                              // hold still while PRG is down
+      if (_phase != PH_BROWSE || _ent < 0) _hold_word[0] = 0;
+      else entities.holdAction(_ent, _hold_word, sizeof(_hold_word));
+    } else if (!_btn_used) nextPage();
+  }
+  if (_btn && !_btn_used) {
+    if (now - _btn_down_at >= HOLD_MILLIS) { _btn_used = true; hold(); }
+    else if (now - _btn_down_at >= HOLD_SHOW_MILLIS && _next_refresh > now + 60) _next_refresh = now + 60;   // animate the bar
+  }
+#endif
+}
+
+/* ------------------------------------------------------------------ drawing */
 
 void UITask::renderInfo() {
   char tmp[40], l_wifi[40], l_ip[40];
@@ -90,13 +234,26 @@ void UITask::renderInfo() {
   snprintf(tmp, sizeof(tmp), "%.3f SF%d BW%g", _node_prefs->freq, _node_prefs->sf, _node_prefs->bw);
   _display->print(tmp);
   _display->setCursor(0, 48);
+  int pct = holdPercent();
+  if (pct) {
+    _display->print("Hold: power off");
+    _display->fillRect(0, 59, _display->width() * pct / 100, 4);
+    return;
+  }
   snprintf(tmp, sizeof(tmp), "CR%d  TX %ddBm", _node_prefs->cr, _node_prefs->tx_power_dbm);
   _display->print(tmp);
 }
 
+// The driver's own width measurement wraps at the screen edge, so it never says "too wide".
+// The font is 6 pixels a character, the last one being the gap.
+static int largestSize(const char* text, int width, int max) {
+  int n = strlen(text);
+  while (max > 1 && n * 6 * max - max > width) max--;
+  return max;
+}
+
 void UITask::renderEntities() {
-  static OledPage pages[GW_ENTITIES];
-  int n = entities.oledPages(pages, GW_ENTITIES);
+  int n = entities.oledPages(pages, GW_ENTITIES, _phase == PH_BROWSE);
   _display->setColor(UIColor::primary_txt);
 
   if (n == 0) {
@@ -106,25 +263,59 @@ void UITask::renderEntities() {
     _display->drawTextCentered(_display->width() / 2, 44, "Add them on the web");
     return;
   }
-  const OledPage& p = pages[_page % n];
+  int at = pageFor(n, _ent);
+  _ent = pages[at].ent;
+  const OledPage& p = pages[at];
 
   // top line: label left, page counter right
   char cnt[12];
-  snprintf(cnt, sizeof(cnt), "%d/%d", (_page % n) + 1, n);
+  snprintf(cnt, sizeof(cnt), "%d/%d", at + 1, n);
   _display->setTextSize(1);
   _display->setCursor(0, 0);
   _display->print(p.label);
   _display->drawTextRightAlign(_display->width(), 0, cnt);
 
+  if (_toast_ent == _ent && (long)(_toast_until - millis()) > 0) { renderToast(); return; }
+
   // big value: the largest size that fits
-  _display->setTextSize(3);
-  int y = 18;
-  if (_display->getTextWidth(p.big) > _display->width()) { _display->setTextSize(2); y = 22; }
-  if (_display->getTextWidth(p.big) > _display->width()) { _display->setTextSize(1); y = 28; }
+  int size = largestSize(p.big, _display->width(), 3);
+  int y = size == 3 ? 18 : size == 2 ? 22 : 28;
+  _display->setTextSize(size);
   _display->drawTextCentered(_display->width() / 2, y, p.big);
 
+  // bottom line: how old it is, or while someone is using the button, what holding it does
+  char hint[24], word[12];
+  copyStr(hint, sizeof(hint), p.sub);
+  if (_phase == PH_BROWSE && gw_cfg.oled_control) {
+    Entities::Hold h = entities.holdAction(_ent, word, sizeof(word));
+    bool again = confirming(word);
+    for (char* c = word; *c; c++) *c = toupper((unsigned char)*c);
+    bool sw = !strcmp(word, "ON") || !strcmp(word, "OFF");
+    if (h == Entities::HOLD_OK || h == Entities::HOLD_CONFIRM) snprintf(hint, sizeof(hint), "%s%s%s", again ? "Hold again: " : "Hold: ", sw ? "turn " : "", word);
+    if (strlen(hint) > 21) snprintf(hint, sizeof(hint), "Again: %s", word);
+    else if (h == Entities::HOLD_PIN) snprintf(hint, sizeof(hint), "%s needs a PIN", word);
+  }
+  int pct = holdPercent();
+  if (pct) _display->fillRect(0, 47, _display->width() * pct / 100, 4);
   _display->setTextSize(1);
-  _display->drawTextCentered(_display->width() / 2, 54, p.sub);
+  _display->drawTextCentered(_display->width() / 2, 55, hint);
+}
+
+void UITask::renderToast() {
+  _display->setTextSize(2);
+  if (largestSize(_toast, _display->width(), 2) == 2) { _display->drawTextCentered(_display->width() / 2, 24, _toast); return; }
+  _display->setTextSize(1);
+  const char* p = _toast;
+  for (int y = 18; *p && y < 58; y += 12) {     // wrap at words, 21 characters a line
+    int n = strlen(p);
+    if (n > 21) { n = 21; while (n > 0 && p[n] != ' ') n--; if (n == 0) n = 21; }
+    char line[22];
+    memcpy(line, p, n);
+    line[n] = 0;
+    _display->drawTextCentered(_display->width() / 2, y, line);
+    p += n;
+    while (*p == ' ') p++;
+  }
 }
 
 long UITask::renderCurrScreen() {
@@ -133,7 +324,8 @@ long UITask::renderCurrScreen() {
     _display->drawXbm((_display->width() - 128) / 2, 3, meshcore_logo, 128, 13);
     _display->setColor(UIColor::primary_txt);
     _display->setTextSize(1);
-    _display->drawTextCentered(_display->width() / 2, 48, "Turning OFF");
+    _display->drawTextCentered(_display->width() / 2, 32, "Turning OFF");
+    _display->drawTextCentered(_display->width() / 2, 48, "Press PRG to cancel");
   } else if (_phase == PH_BOOT) {
     _display->setColor(UIColor::corp_blue);
     _display->drawXbm((_display->width() - 128) / 2, 3, meshcore_logo, 128, 13);
@@ -147,33 +339,23 @@ long UITask::renderCurrScreen() {
   } else {
     renderEntities();
   }
-  return 500;
+  return _btn && !_btn_used ? 60 : 500;
 }
 
 void UITask::loop() {
   unsigned long now = millis();
   const GatewayConfig& c = gw_cfg;
 
-#if defined(PIN_USER_BTN) && defined(DISPLAY_CLASS)
-  int ev = user_btn.check();
-  if (ev == BUTTON_EVENT_CLICK) {
-    startCycle();                       // single press: start over at the info page
-  } else if (ev == BUTTON_EVENT_LONG_PRESS) {
-    _display->turnOn();
-    setContrast(FULL_CONTRAST);
-    Serial.println("Powering Off");
-    _powering_off_at = now + POWEROFF_DELAY;
-  }
-#endif
+  checkButton();
 
   // screen state machine
   if (_powering_off_at == 0) {
     if (_phase == PH_BOOT && now - _started_at >= BOOT_SCREEN_MILLIS) {
       startCycle();
-    } else if (_phase == PH_INFO && now - _phase_start >= (unsigned long)c.oled_info_s * 1000UL) {
+    } else if (_phase == PH_INFO && !_btn && now - _phase_start >= (unsigned long)c.oled_info_s * 1000UL) {
       _phase = PH_SCROLL;
       _phase_start = now;
-      _page = 0;
+      _ent = -1;
       _next_page_at = now + (unsigned long)c.oled_page_s * 1000UL;
       setContrast(c.oled_dim);
       _next_refresh = 0;
@@ -182,24 +364,25 @@ void UITask::loop() {
         _display->turnOff();
         _phase = PH_OFF;
       } else if ((long)(now - _next_page_at) >= 0) {
-        _page++;
+        int n = entities.oledPages(pages, GW_ENTITIES, false);
+        _ent = n ? pages[(pageFor(n, _ent) + 1) % n].ent : -1;
         _next_page_at = now + (unsigned long)c.oled_page_s * 1000UL;
         _next_refresh = 0;
       }
     }
   }
+  if (_phase == PH_BROWSE && !_btn && !_waiting && now - _last_input >= BROWSE_MILLIS) {   // left alone: scroll on from here
+    _phase = PH_SCROLL;
+    _phase_start = now;
+    _next_page_at = now + (unsigned long)c.oled_page_s * 1000UL;
+    setContrast(c.oled_dim);
+    _next_refresh = 0;
+  }
+  if (_waiting && (long)(now - _toast_until) >= 0) _waiting = false;
   if (_phase != PH_OFF) _auto_off = now + 60000;   // we decide when to blank, not BaseUITask
 
   BaseUITask::loop();
 
-  if (_powering_off_at > 0) {   // power off timer armed
-#if defined(LED_PIN) && defined(LED_STATE_ON)
-    digitalWrite(LED_PIN, LED_STATE_ON);
-    delay(1000);
-    digitalWrite(LED_PIN, !LED_STATE_ON);
-#endif
-    if (now > _powering_off_at) {
-      _board->powerOff();  // should not return
-    }
-  }
+  // PRG also wakes the board from power off, so wait until it's let go
+  if (_powering_off_at > 0 && !_btn && (long)(now - _powering_off_at) >= 0) _board->powerOff();   // should not return
 }

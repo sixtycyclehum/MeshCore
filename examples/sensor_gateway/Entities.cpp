@@ -361,17 +361,48 @@ static void toOledText(char* s) {   // UTF-8 degree sign -> the screen font's
   *o = 0;
 }
 
-int Entities::oledPages(OledPage* pg, int max) const {
+Entities::Hold Entities::holdAction(int i, char* word, size_t sz) const {
+  word[0] = 0;
+  Entity e;
+  EntityState s;
+  if (!get(i, e, &s) || !e.writable || e.type == ENT_NUMBER || e.type == ENT_SENSOR) return HOLD_NOTHING;
+  const EntityValue* pick = nullptr;
+  if (e.type == ENT_BUTTON) {
+    for (int k = 0; k < ENT_VALUES && !pick; k++) if (e.values[k].word[0]) pick = &e.values[k];
+  } else {
+    if (!s.valid) return HOLD_UNSURE;
+    const EntityValue* stop = findValue(e, "stop");
+    if (stop && (!strcasecmp(s.text, "opening") || !strcasecmp(s.text, "closing"))) pick = stop;
+    else {
+      const EntityValue* now = nullptr;
+      for (int k = 0; k < ENT_VALUES && !now; k++) if (e.values[k].word[0] && matches(e, s, &e.values[k], false, 0)) now = &e.values[k];
+      if (!now) return HOLD_UNSURE;             // jammed, unavailable...: don't guess
+      for (int k = 1; k < ENT_VALUES && !pick; k++) {      // the next one along, so more than two can be stepped through
+        const EntityValue* v = &e.values[(now - e.values + k) % ENT_VALUES];
+        if (v->word[0] && v != stop && strcmp(v->state, "*") != 0) pick = v;
+      }
+    }
+  }
+  if (!pick) return HOLD_NOTHING;
+  copyStr(word, sz, pick->word);
+  if (!pick->guarded || e.guard == GUARD_NONE) return HOLD_OK;
+  return e.guard == GUARD_PIN ? HOLD_PIN : HOLD_CONFIRM;
+}
+
+int Entities::oledPages(OledPage* pg, int max, bool with_buttons) const {
   if (!_e) return 0;
   GwLock l;
   int n = 0;
   for (int i = 0; i < GW_ENTITIES && n < max; i++) {
     const Entity& e = _e[i];
-    if (!e.used || !e.oled || !hasState(e)) continue;
+    bool button = e.type == ENT_BUTTON && e.writable;
+    if (!e.used || !e.oled || !(hasState(e) || (button && with_buttons))) continue;
+    pg[n].ent = i;
     char t[64];
     copyStr(t, sizeof(t), e.name); toOledText(t); upperAscii(t); copyStr(pg[n].label, 16, t);   // leaves room for "12/32"
     format(i, t, sizeof(t), false); toOledText(t); copyStr(pg[n].big, sizeof(pg[n].big), _s[i].valid ? t : "--");
-    if (_s[i].valid) {
+    if (!hasState(e)) { copyStr(pg[n].big, sizeof(pg[n].big), "READY"); pg[n].sub[0] = 0; }
+    else if (_s[i].valid) {
       char a[8];
       ageText((millis() - _s[i].last_ms) / 1000, a, sizeof(a));
       if (linkDown(e)) snprintf(pg[n].sub, sizeof(pg[n].sub), "%s, %s old", linkDown(e), a);

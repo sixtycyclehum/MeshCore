@@ -17,7 +17,8 @@ enum AccessLevel : uint8_t {
   LEVEL_COUNT
 };
 
-enum Source : uint8_t { SRC_CHANNEL = 0, SRC_DM, SRC_CLI, SRC_WEB, SRC_SERIAL };
+enum Source : uint8_t { SRC_CHANNEL = 0, SRC_DM, SRC_CLI, SRC_WEB, SRC_SERIAL, SRC_BUTTON };
+inline bool isLocal(Source s) { return s >= SRC_WEB; }   // past the admin password, or holding the board
 
 struct Requester {
   Source   src;

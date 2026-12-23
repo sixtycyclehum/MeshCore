@@ -174,7 +174,7 @@ CmdResult Commands::set(const Requester& r, const ReplyTo& to, int idx, const ch
     snprintf(reply, sz, "%s: not allowed%s", e.name, r.src == SRC_CHANNEL ? " from this channel" : "");
     return CMD_REPLY;
   }
-  bool over_mesh = r.src != SRC_WEB && r.src != SRC_SERIAL;
+  bool over_mesh = !isLocal(r.src);
   if (over_mesh && gateway.defaultPassword()) {
     accessLog.add(r, what, LOG_DENIED);
     copyStr(reply, sz, "Control is off until the default admin password is changed");
@@ -200,7 +200,7 @@ CmdResult Commands::set(const Requester& r, const ReplyTo& to, int idx, const ch
   }
 
   // PIN / confirm. The web page already asked, behind the admin password.
-  bool guarded = e.guard != GUARD_NONE && (v ? v->guarded : true) && r.src != SRC_WEB && r.src != SRC_SERIAL;
+  bool guarded = e.guard != GUARD_NONE && (v ? v->guarded : true) && !isLocal(r.src);
   if (guarded && e.guard == GUARD_PIN) {
     uint32_t wait = accessLog.lockedFor(r);
     if (wait) {

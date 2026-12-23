@@ -79,6 +79,7 @@ struct OledPage {
   char label[22];   // small, top line
   char big[22];     // large value
   char sub[22];     // small, bottom line
+  uint8_t ent;      // which entity
 };
 
 class Entities {
@@ -90,7 +91,10 @@ public:
   int  find(const char* keyword) const;                       // -1 = none
   bool stateText(int i, char* out, size_t sz, bool with_age = false) const;
   void telemetry(const Requester* who, CayenneLPP& lpp) const;  // who == NULL: only what any guest may see
-  int  oledPages(OledPage* pages, int max) const;
+  int  oledPages(OledPage* pages, int max, bool with_buttons) const;
+  // what holding PRG on this entity does: fills in the word ("off", "unlock", "press")
+  enum Hold : uint8_t { HOLD_NOTHING, HOLD_OK, HOLD_CONFIRM, HOLD_PIN, HOLD_UNSURE };
+  Hold holdAction(int i, char* word, size_t sz) const;
   String listJson() const;                                    // short: for the table and live state
   String entityJson(int i) const;                             // one, in full
   bool apply(const char* body, size_t len, String& err);      // add / change / delete one; takes effect at once

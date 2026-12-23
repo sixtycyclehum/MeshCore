@@ -5,7 +5,7 @@ and shares the weather over the mesh.
 
 ## Install
 
-1. Download the latest [release](https://github.com/sixtycyclehum/MeshCore/releases/latest).
+1. Download the latest [Tempest release](https://github.com/sixtycyclehum/MeshCore/releases?q=Tempest).
 2. Open https://flasher.meshcore.io in Chrome/Edge → **Custom Firmware**.
    - New install: `-merged.bin` (erases the board)
    - Update: `-update.bin` (keeps settings). Also works at `http://<board IP>/update`.

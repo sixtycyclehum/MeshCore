@@ -32,6 +32,8 @@ button{font:inherit;padding:8px 14px;border-radius:6px;border:1px solid var(--ac
 button.ghost{background:transparent;color:var(--acc)}
 .bar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:12px}
 #msg{font-size:14px}.err{color:var(--bad)}.okm{color:var(--ok)}
+.says td:first-child{width:45%}.says code{font-weight:600;white-space:nowrap}
+.unsaved{color:#b07a10;font-weight:600}
 .note{font-size:12px;color:var(--mute);margin:8px 0 0}
 td input,td select{min-width:70px}td.n{width:28px;color:var(--mute)}
 #con{background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:8px 10px;height:220px;overflow-y:auto;font:13px/1.45 ui-monospace,Menlo,Consolas,monospace;white-space:pre-wrap;word-break:break-word}
@@ -116,6 +118,7 @@ code{font:12.5px ui-monospace,Menlo,Consolas,monospace}
 </div>
 
 <div class="tab" id="t-bots"><section><h2>Channel bots</h2>
+<p class="note" style="margin:0 0 6px">A bot listens on one channel. Tick the entities people there can use; each answers to its own keyword.</p>
 <p class="note" style="margin:0 0 6px">On a channel nobody can prove who they are: the sender's name is just text. Use a private channel for control, and treat its key like a house key.</p>
 <div id="bots"></div></section></div>
 
@@ -292,24 +295,38 @@ function botHtml(b,i){return `<details class="slot" data-b="${i}"><summary><span
  <div class="chk"><input type="checkbox" data-k="region_only" id="bro${i}" ${b.region_only?'checked':''}><label for="bro${i}" style="margin:0;color:var(--ink)">Only answer region-scoped requests</label></div>
  </div>
  <fieldset><legend>Entities on this channel</legend><div class="checks">${ents.map(e=>`<label class="chk"><input type="checkbox" data-e="${e.i}" ${has(b.entities,e.i)?'checked':''}>${esc(e.name)}</label>`).join('')||'<span class="old">Add entities first.</span>'}</div><p class="note bwarn"></p></fieldset>
- <fieldset><legend>Status message (optional)</legend><div class="form"><div><label>Word that asks for it</label><input data-k="trigger" maxlength="15" value="${esc(b.trigger)}" placeholder="home"></div>
- <div><label>Min seconds between status or list replies</label><input data-k="cooldown_s" type="number" min="0" max="3600" value="${b.cooldown_s}"></div></div>
- <div class="tpl"><label>Reply template</label><textarea data-k="tmpl" placeholder="Shop {shoplights}, door {door}">${esc(b.tmpl)}</textarea><div class="toks"></div><div class="prev"><span class="n"></span><span class="pt">…</span></div></div></fieldset>
+ <fieldset class="says"><legend>What people can send here</legend><div class="scroll"><table><tbody class="bsays"></tbody></table></div></fieldset>
+ <fieldset><legend>Status shortcut (optional)</legend><p class="note" style="margin:0 0 10px">One word that reports several things in a single reply. It only reports, it never switches anything. Leave the word blank if you don't need it.</p><div class="form"><div><label>Shortcut word (blank = off)</label><input data-k="trigger" maxlength="15" value="${esc(b.trigger)}" placeholder="home"></div>
+ <div><label>Min seconds between shortcut or list replies</label><input data-k="cooldown_s" type="number" min="0" max="3600" value="${b.cooldown_s}"></div></div>
+ <div class="tpl"><label>What it replies (click a button to insert a value)</label><textarea data-k="tmpl" placeholder="Shop {shoplights}, door {door}">${esc(b.tmpl)}</textarea><div class="toks"></div><div class="prev"><span class="n"></span><span class="pt">…</span></div></div></fieldset>
  <div class="bar"><button type="button" class="bsave">Save bot</button><span class="bmsg" id="bm${i}"></span></div></div></details>`}
+// the messages this bot will answer, from what's ticked right now
+function says(q,on){const L=[],ctl=q('can_control').checked,pub=q('channel').value.trim().toLowerCase()=='public'&&!q('key_hex').value;
+ on.forEach(e=>{const rd=e.read==0&&e.type!='button',wr=ctl&&!pub&&e.writable&&e.write==0;
+  if(rd)L.push([[e.keyword],`${e.name}: tells you the state`]);
+  if(wr){const w=(e.words||[]).map(x=>e.keyword+'.'+x);if(e.type=='number')w.push(e.keyword+'.'+e.min);
+   L.push([w,`${e.name}: controls it`+(e.type=='number'?` (numbers ${e.min} to ${e.max})`:'')+(e.guard==1?', and may ask for the PIN':e.guard==2?', and may ask to confirm':'')])}});
+ const t=q('trigger').value.trim();if(t)L.push([[t],q('tmpl').value.trim()?'Status shortcut: sends the reply below':'Status shortcut: needs a reply below before you can save']);
+ if(L.length)L.push([[pub?'!list':'list'],'Lists what works on this channel']);
+ return L.length?L:[[[],'Nothing yet. Tick an entity above.']]}
 function wireBot(d){const i=+d.dataset.b,q=k=>d.querySelector(`[data-k=${k}]`),ta=q('tmpl');q('scope_mode').value=bots[i].scope_mode;
  const later=()=>{clearTimeout(pv.get(i));pv.set(i,setTimeout(()=>preview(d),400))};
+ const dirty=()=>{d.dataset.dirty=1;const t=d.querySelector('.st');t.textContent='not saved yet';t.classList.add('unsaved');const m=d.querySelector('#bm'+i);m.className='unsaved';m.textContent='Not saved yet'};
  const upd=()=>{d.querySelector('.breg').style.display=q('scope_mode').value=='2'?'':'none';const on=ents.filter(e=>has(mask(d),e.i)),w=[];
   const nr=on.filter(e=>e.read>0).map(e=>e.name);if(nr.length)w.push(`Not readable here ("Who can read it" isn't Anyone): ${nr.join(', ')}.`);
   if(q('can_control').checked){const nw=on.filter(e=>e.writable&&e.write>0).map(e=>e.name);if(nw.length)w.push(`Not controllable here ("Who can control it" isn't Anyone): ${nw.join(', ')}.`);
    if(q('channel').value.startsWith('#')&&!q('key_hex').value)w.push('Anyone who guesses this hashtag gets control. A private channel is safer.')}
   d.querySelector('.bwarn').textContent=w.join(' ');
+  d.querySelector('.bsays').innerHTML=says(q,on).map(([a,t])=>`<tr><td>${a.map(x=>`<code>${esc(x)}</code>`).join(' &nbsp;')}</td><td>${esc(t)}</td></tr>`).join('');
   const tk=[...on.map(e=>e.keyword),'time','node','mqtt'],box=d.querySelector('.toks');
   if(box.dataset.t!=tk.join()){box.dataset.t=tk.join();box.innerHTML=tk.map(t=>`<button type="button" class="ghost" data-tok="${esc(t)}">{${esc(t)}}</button>`).join('');
-  d.querySelectorAll('[data-tok]').forEach(b=>b.onclick=()=>{const t='{'+b.dataset.tok+'}',p=ta.selectionStart;ta.setRangeText(t,p,ta.selectionEnd,'end');ta.focus();later()})}later()};
- d.addEventListener('change',upd);ta.addEventListener('input',later);d.addEventListener('toggle',()=>{if(d.open)upd()});
+  d.querySelectorAll('[data-tok]').forEach(b=>b.onclick=()=>{const t='{'+b.dataset.tok+'}',p=ta.selectionStart;ta.setRangeText(t,p,ta.selectionEnd,'end');ta.focus();dirty();upd()})}later()};
+ d.addEventListener('change',()=>{dirty();upd()});d.addEventListener('input',()=>{dirty();upd()});d.addEventListener('toggle',()=>{if(d.open)upd()});
  d.querySelector('.bsave').onclick=async()=>{const o={i};d.querySelectorAll('[data-k]').forEach(el=>{const k=el.dataset.k;o[k]=el.type=='checkbox'?el.checked:(el.type=='number'||k=='scope_mode')?Number(el.value):k=='tmpl'?el.value:el.value.trim()});o.entities=mask(d);
-  const id='#bm'+i;say(id,null,'Saving…');const r=await post('/api/bot',o);if(!r.ok){say(id,false,r.error||'Save failed');return}await loadBots();say(id,true,'Saved.')}}
-async function loadBots(){const open=$$('details[data-b][open]').map(d=>d.dataset.b);bots=(await get('/api/bots')).bots;await loadEnts();$('#bots').innerHTML=bots.map(botHtml).join('');$$('details[data-b]').forEach(d=>{wireBot(d);if(open.includes(d.dataset.b))d.open=true})}
+  const id='#bm'+i;say(id,null,'Saving…');const r=await post('/api/bot',o);if(!r.ok){say(id,false,r.error||'Save failed');return}bots=(await get('/api/bots')).bots;const n=drawBot(i);n.open=true;say(id,true,'Saved.')}}
+// redraw one bot, so saving it doesn't lose edits in another
+function drawBot(i){const t=document.createElement('template');t.innerHTML=botHtml(bots[i],i);const n=t.content.firstElementChild,o=$(`details[data-b="${i}"]`);o?o.replaceWith(n):$('#bots').appendChild(n);wireBot(n);return n}
+async function loadBots(){if($('details[data-dirty]'))return;const open=$$('details[data-b][open]').map(d=>+d.dataset.b);bots=(await get('/api/bots')).bots;await loadEnts();bots.forEach((b,i)=>{if(open.includes(i))drawBot(i).open=true;else drawBot(i)})}
 
 // ---------- people ----------
 function pRow(p){const tr=document.createElement('tr');tr.dataset.i=p.i;tr.innerHTML=`<td><input data-n maxlength="23" aria-label="Name" value="${esc(p.name)}"></td><td><input data-key maxlength="64" autocapitalize="off" spellcheck="false" aria-label="Public key" value="${esc(p.key)}"></td><td><button type="button" class="ghost sm">Remove</button></td>`;tr.querySelector('button').onclick=()=>tr.remove();$('#plist').appendChild(tr)}

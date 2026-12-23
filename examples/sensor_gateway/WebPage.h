@@ -277,7 +277,9 @@ function sync(){const pin=ef.source.value=='pin';
  const n={0:'Anyone who can write on a bot channel with control turned on can use this. Add a PIN or confirm step for anything that matters. Everyone on the channel can read a PIN sent there.',
   1:'Works by DM or Command Line only. Channels can\'t control it.',2:'Works by DM or Command Line only. Channels can\'t control it.'+(people.length?'':' Nobody is listed yet, so admins only.'),3:'Works from an admin\'s Command Line or DM only. Channels can\'t control it.'};
  $('#wnote').textContent=n[ef.write_level.value]}
-ef.addEventListener('change',e=>{if(e.target==ef.source){sync();if(!cur.used&&ef.source.value=='pin'){ef.pin_low.value=ef.type.value=='sensor'?'1':'0'}setVals()}
+// choosing an extra step protects something: with nothing ticked it would silently do nothing
+const guardAll=()=>{const c=$$('#vals [data-v=guarded]');if(ef.guard.value!='0'&&c.length&&!c.some(x=>x.checked))c.forEach(x=>x.checked=true)};
+ef.addEventListener('change',e=>{if(e.target==ef.guard)guardAll();if(e.target==ef.source){if(ef.source.value=='pin'&&!ef.gpio.value)ef.gpio.value=[...ef.gpio.options].map(o=>o.text).find(g=>!ents.some(x=>x.gpio==g))||'';sync();if(!cur.used&&ef.source.value=='pin'){ef.pin_low.value=ef.type.value=='sensor'?'1':'0'}setVals()}
  if(e.target==ef.type){if(ef.source.value=='pin'){ef.pin_low.value=ef.type.value=='sensor'?'1':'0';setVals()}const t=ef.type.value;if(!cur.used||!$$('#vals tr').length||Object.keys(DEF).some(same)){$('#vals').innerHTML='';DEF[t].forEach(valRow);ef.guard.value=t=='lock'&&ef.guard.value=='0'?'2':ef.guard.value;ef.timeout_s.value=DEFTIME[t]||8}
  if(!cur.used)ef.writable.checked=t!='sensor'}sync()});
 function setVals(){const t=ef.type.value;if(ef.source.value=='pin'){$('#vals').innerHTML='';({switch:[['on','','on'],['off','','off']],button:[['press','','press']],sensor:[]}[t]||[]).forEach(valRow)}else if(Object.keys(DEF).includes(t)){$('#vals').innerHTML='';DEF[t].forEach(valRow)}}

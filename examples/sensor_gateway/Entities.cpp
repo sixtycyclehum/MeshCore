@@ -568,6 +568,11 @@ bool Entities::apply(const char* body, size_t len, String& err) {
       if (e.num_payload[0] && !strstr(e.num_payload, "{value}")) { err = "The number payload needs {value} in it"; return false; }
     }
     }
+    if (e.guard != GUARD_NONE && e.writable && n > 0 && e.type != ENT_NUMBER) {
+      bool some = false;
+      for (int k = 0; k < ENT_VALUES; k++) some |= e.values[k].word[0] && e.values[k].guarded;
+      if (!some) { err = "Tick which values need the PIN or confirm step"; return false; }
+    }
     if (e.guard == GUARD_PIN) {
       const char* p = d["pin"] | "";
       if (!p[0]) p = old_pin;    // blank = keep

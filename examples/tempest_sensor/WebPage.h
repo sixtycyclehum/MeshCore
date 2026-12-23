@@ -178,7 +178,7 @@ async function status(){
  const m=s.mqtt;pill($('#mq'),!m.enabled?'MQTT off':m.connected?'MQTT connected':'MQTT disconnected',m.enabled?m.connected:null);
  if(t.temp_c!=null){const wu=s.wind_units,ru=s.rain_units,F=t.temp_c*9/5+32;
   $('#wx').innerHTML=tile('Temperature',fmt(F,1),'°F',fmt(t.temp_c,1)+' °C')+tile('Humidity',fmt(t.humidity,0),'%')+
-  tile('Pressure',fmt(t.pressure_hpa,1),'hPa',fmt(t.pressure_hpa*0.02953,2)+' inHg')+
+  tile('Pressure',fmt(t.pressure_hpa,1),'hPa',fmt(t.pressure_hpa*0.02953,2)+' inHg'+(t.pressure_trend?` · ${t.pressure_trend} (${t.pressure_change_3h>0?'+':''}${fmt(t.pressure_change_3h,1)}/3h)`:' · trend after 1 h'))+
   tile('Wind',fmt(t.wind_avg,1),wu,`${comp(t.wind_dir)} ${fmt(t.wind_dir,0)}° · gust ${fmt(t.wind_gust,1)}`)+
   tile('Wind now',fmt(t.wind_now,1),wu,comp(t.wind_now_dir||0))+tile('Rain today',fmt(t.rain_today,ru=='in'?2:1),ru)+
   tile('UV',fmt(t.uv,1),'')+tile('Light',Math.round(t.lux||0).toLocaleString(),'lux',fmt(t.solar_wm2,0)+' W/m²')+
@@ -202,7 +202,7 @@ const tzsel=$('#tzsel');tzsel.innerHTML=TZS.map(([l,v])=>`<option value="${v}">$
 function syncTz(){const v=f.tz.value;tzsel.value=TZS.some(t=>t[1]==v)?v:'';$('#tzcustom').style.display=tzsel.value?'none':''}
 tzsel.addEventListener('change',()=>{if(tzsel.value)f.tz.value=tzsel.value;$('#tzcustom').style.display=tzsel.value?'none':''});
 function chmap(){const c=+f.tempest_channel.value;$('#chmap').innerHTML=`Ch ${c}: air (temp, humidity, pressure) · ${c+1}: wind (direction + avg speed) · ${c+2}: gust · ${c+3}: rain today · ${c+4}: UV + lux · ${c+5}: lightning count (+ km) · ${c+6}: Tempest battery`}
-const TOKS=['loc','temp','tempf','tempc','rh','dew','pres','wind','speed','gust','dir','deg','rain','uv','lux','solar','lightning','strikes','batt','time','age','node','mqtt1','mqtt2','mqtt3','mqtt4','mqtt5','mqtt6','mqtt7','mqtt8'];
+const TOKS=['loc','temp','tempf','tempc','rh','dew','pres','trend','pchange','wind','speed','gust','dir','deg','rain','uv','lux','solar','lightning','strikes','batt','time','age','node','mqtt1','mqtt2','mqtt3','mqtt4','mqtt5','mqtt6','mqtt7','mqtt8'];
 function tplHtml(label,val,ph){return `<label>${label} template (blank = default)</label><textarea data-t maxlength="159" placeholder="${esc(ph)}">${esc(val)}</textarea>
  <div class="toks">${TOKS.map(t=>`<button type="button" class="ghost" data-tok="${t}">{${t}}</button>`).join('')}</div><div class="prev"><span class="n"></span><span class="pt">…</span></div>`}
 let pvTimer=new Map();

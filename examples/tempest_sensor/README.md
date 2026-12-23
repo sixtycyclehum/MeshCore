@@ -30,7 +30,7 @@ The Tempest hub must be on the same network (UDP 50222). The page shows packets 
 | Ch | |
 |---|---|
 | 1 | Node battery |
-| 10 | Temperature, humidity, pressure |
+| 10 | Temperature, humidity, pressure (+ 3-h pressure change in hPa, analog) |
 | 11 | Wind direction + speed |
 | 12 | Gust |
 | 13 | Rain today |
@@ -45,7 +45,7 @@ are set on the web page.
 ## `wx` replies
 
 Default reply:
-`Coleman: 36°F, 96% RH, 29.78 inHg. Wind WSW 3 mph, gust 5. Rain 0.00 in. UV 0.1. No lightning.`
+`Coleman: 36°F, 96% RH, 29.78 inHg falling slowly. Wind WSW 3 mph, gust 5. Rain 0.00 in. UV 0.1. No lightning.`
 
 - **Channel bots (up to 4):** each has its own channel (`#hashtag`, `Public`, or a private
   channel name + its 32-hex key), trigger word, reply template, reply region and cooldown.
@@ -56,9 +56,16 @@ Default reply:
   in the DM's region, so they work beyond one hop. Most apps can't open a chat with a
   sensor; the admin Command Line `wx` also works.
 - **Templates:** your text plus tokens: `{loc} {node} {temp} {tempf} {tempc} {rh} {dew}
-  {pres} {wind} {speed} {gust} {dir} {deg} {rain} {uv} {lux} {solar} {lightning} {strikes}
+  {pres} {trend} {pchange} {wind} {speed} {gust} {dir} {deg} {rain} {uv} {lux} {solar} {lightning} {strikes}
   {batt} {time} {age} {mqtt1}`…`{mqtt8}`. The web page has a live preview and a character
   count (channel messages also carry the node name).
+
+## Pressure trend
+
+Sea-level pressure is sampled every 10 min, and compared with 3 h ago:
+steady (< 0.7 hPa), rising/falling slowly (0.7–2), rising/falling rapidly (≥ 2).
+It needs an hour of history after power-up (saving settings doesn't reset it).
+Shown in `{trend}` / `{pchange}`, the OLED pressure page, the web page, and telemetry ch 10.
 
 ## Screen
 

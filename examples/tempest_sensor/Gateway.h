@@ -12,7 +12,7 @@
 #include <CayenneLPP.h>
 
 // Tempest gateway's own version (MeshCore's is FIRMWARE_VERSION). Bump for every release.
-#define GATEWAY_VERSION    "1.1.1"
+#define GATEWAY_VERSION    "1.2.0"
 
 #define GW_MAX_MQTT_MAPS   8
 #define GW_BOTS            4    // channel bots
@@ -181,6 +181,8 @@ public:
   bool renderTemplate(const char* tmpl, char* out, size_t sz);
   bool weatherText(char* out, size_t sz);                // default template (false if no data)
   int  weatherPages(OledPage* pages, int max);           // pages for the OLED (CP437 text); 0 = no data
+  // 3-hour pressure tendency. false until there's at least an hour of history.
+  bool pressureTrend(float& change_3h_hpa, const char*& words);
   const char* locationName() const;
 
   // helpers shared with the web UI

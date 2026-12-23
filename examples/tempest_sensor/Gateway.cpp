@@ -26,7 +26,7 @@
 
 Gateway gateway;
 
-#define DEFAULT_TEMPLATE "{loc}: {temp}, {rh} RH, {pres}. {wind}. Rain {rain}. UV {uv}. {lightning}."
+#define DEFAULT_TEMPLATE "{loc}: {temp}, {rh} RH, {pres} {trend}. {wind}. Rain {rain}. UV {uv}. {lightning}."
 
 static WiFiUDP        udp;
 static WiFiClient     mqtt_net;
@@ -41,6 +41,16 @@ RTC_NOINIT_ATTR static uint32_t rtc_rain_magic;
 RTC_NOINIT_ATTR static float    rtc_rain_mm;
 RTC_NOINIT_ATTR static int      rtc_rain_day;
 #define RAIN_MAGIC 0x7E57A1A1
+
+// Pressure history for the 3-hour tendency: one sea-level reading every 10 min, 3 h + 1 slots.
+// Also kept in RTC memory, so a settings-save reboot doesn't restart the trend.
+#define P_SLOTS        19
+#define P_INTERVAL_S   600
+#define P_MAGIC        0x50A3E5D1
+RTC_NOINIT_ATTR static uint32_t rtc_p_magic;
+RTC_NOINIT_ATTR static uint32_t rtc_p_epoch[P_SLOTS];
+RTC_NOINIT_ATTR static float    rtc_p_hpa[P_SLOTS];
+RTC_NOINIT_ATTR static uint8_t  rtc_p_head;   // next slot to write
 
 /* ------------------------------------------------------------------ helpers */
 
@@ -141,6 +151,11 @@ void Gateway::begin(NodePrefs* prefs) {
   memset(_strike_bins, 0, sizeof(_strike_bins));
   memset(_strike_bin_minute, 0, sizeof(_strike_bin_minute));
   _tempest.rain_day = -1;
+  if (rtc_p_magic != P_MAGIC || rtc_p_head >= P_SLOTS) {   // cold boot: no pressure history
+    memset(rtc_p_epoch, 0, sizeof(rtc_p_epoch));
+    rtc_p_head = 0;
+    rtc_p_magic = P_MAGIC;
+  }
   if (rtc_rain_magic == RAIN_MAGIC) {
     _tempest.rain_today_mm = rtc_rain_mm;
     _tempest.rain_day = rtc_rain_day;
@@ -235,6 +250,8 @@ void Gateway::addTelemetry(uint8_t perms, CayenneLPP& lpp) {
     lpp.addTemperature(T, t.temp_c);                                                     // air
     lpp.addRelativeHumidity(T, t.humidity);
     lpp.addBarometricPressure(T, seaLevelPressure(t.station_pressure_mb, t.temp_c));
+    float p3; const char* pw;
+    if (pressureTrend(p3, pw)) lpp.addAnalogInput(T, p3);                               // 3-h pressure change, hPa
     lpp.addDirection(T + 1, t.wind_dir_deg);                                             // wind
     lpp.addAnalogInput(T + 1, windToUnits(t.wind_avg_ms));
     lpp.addAnalogInput(T + 2, windToUnits(t.wind_gust_ms));                              // gust
@@ -712,6 +729,15 @@ void Gateway::handleTempestPacket(const char* buf, size_t len) {
     for (int i = 0; i < 60; i++) if (_strike_bin_minute[i] + 60 > minute) total += _strike_bins[i];
     t.strikes_last_hour = total > 65535 ? 65535 : total;
 
+    // pressure history (every 10 min, by the Tempest's own clock)
+    {
+      uint8_t last = (rtc_p_head + P_SLOTS - 1) % P_SLOTS;
+      if (t.station_pressure_mb > 0 && (rtc_p_epoch[last] == 0 || epoch >= rtc_p_epoch[last] + P_INTERVAL_S || epoch < rtc_p_epoch[last])) {
+        rtc_p_epoch[rtc_p_head] = epoch;
+        rtc_p_hpa[rtc_p_head] = seaLevelPressure(t.station_pressure_mb, t.temp_c);
+        rtc_p_head = (rtc_p_head + 1) % P_SLOTS;
+      }
+    }
     t.valid = true;
     t.last_obs_millis = millis();
     unlock();
@@ -854,6 +880,8 @@ String Gateway::statusJson() {
   }
   d["ntp"] = _cfg.ntp1;
 
+  float p_trend = 0; const char* p_words = nullptr;
+  bool have_trend = pressureTrend(p_trend, p_words);   // takes the lock itself, so do it first
   lock();
   TempestData t = _tempest;
   bool t_fresh = t.valid && fresh(t.last_obs_millis);
@@ -873,6 +901,7 @@ String Gateway::statusJson() {
     tj["humidity"] = t.humidity;
     tj["pressure_hpa"] = seaLevelPressure(t.station_pressure_mb, t.temp_c);
     tj["station_pressure_hpa"] = t.station_pressure_mb;
+    if (have_trend) { tj["pressure_trend"] = p_words; tj["pressure_change_3h"] = p_trend; }
     tj["wind_avg"] = windToUnits(t.wind_avg_ms);
     tj["wind_gust"] = windToUnits(t.wind_gust_ms);
     tj["wind_lull"] = windToUnits(t.wind_lull_ms);
@@ -938,7 +967,7 @@ bool Gateway::renderTemplate(const char* tmpl, char* out, size_t sz) {
   if (!tmpl || !tmpl[0]) tmpl = DEFAULT_TEMPLATE;
   TempestData t;
   bool have = getTempest(t);
-  static const char* NEEDS_TEMPEST[] = { "temp", "tempf", "tempc", "rh", "dew", "pres", "wind", "speed", "gust", "dir",
+  static const char* NEEDS_TEMPEST[] = { "temp", "tempf", "tempc", "rh", "dew", "pres", "trend", "pchange", "wind", "speed", "gust", "dir",
                                          "deg", "rain", "uv", "lux", "solar", "lightning", "strikes", "batt", "age" };
   size_t o = 0;
   out[0] = 0;
@@ -979,6 +1008,16 @@ bool Gateway::renderTemplate(const char* tmpl, char* out, size_t sz) {
       float pr = seaLevelPressure(t.station_pressure_mb, t.temp_c);
       if (_cfg.pressure_units == 1) snprintf(v, sizeof(v), "%.0f hPa", pr); else snprintf(v, sizeof(v), "%.2f inHg", pr * 0.02953f);
       put(v);
+    }
+    else if (!strcmp(tok, "trend") || !strcmp(tok, "pchange")) {
+      float ch; const char* w;
+      if (pressureTrend(ch, w)) {
+        if (tok[0] == 't') put(w);
+        else if (_cfg.pressure_units == 1) { snprintf(v, sizeof(v), "%+.1f hPa/3h", ch); put(v); }
+        else { snprintf(v, sizeof(v), "%+.2f inHg/3h", ch * 0.02953f); put(v); }
+      } else if (o > 0 && out[o - 1] == ' ') {
+        out[--o] = 0;   // no trend yet: render nothing, and drop the space before it
+      }
     }
     else if (!strcmp(tok, "wind")) {
       float avg = windToUnits(t.wind_avg_ms), gust = windToUnits(t.wind_gust_ms);
@@ -1035,6 +1074,28 @@ bool Gateway::renderTemplate(const char* tmpl, char* out, size_t sz) {
   return true;
 }
 
+bool Gateway::pressureTrend(float& change, const char*& words) {
+  TempestData t;
+  if (!getTempest(t)) return false;
+  uint32_t now = t.obs_epoch;
+  float p_now = seaLevelPressure(t.station_pressure_mb, t.temp_c);
+  // oldest sample within the last 3 h (+5 min slack)
+  uint32_t best_epoch = 0;
+  float best_p = 0;
+  for (int i = 0; i < P_SLOTS; i++) {
+    uint32_t e = rtc_p_epoch[i];
+    if (e == 0 || e > now || now - e > 3 * 3600 + 300) continue;
+    if (best_epoch == 0 || e < best_epoch) { best_epoch = e; best_p = rtc_p_hpa[i]; }
+  }
+  if (best_epoch == 0 || now - best_epoch < 3600) return false;   // need an hour of history
+  change = (p_now - best_p) * (3.0f * 3600.0f) / (float)(now - best_epoch);   // scale to 3 h
+  float a = fabsf(change);
+  if (a < 0.7f)      words = "steady";
+  else if (a < 2.0f) words = change > 0 ? "rising slowly" : "falling slowly";
+  else               words = change > 0 ? "rising rapidly" : "falling rapidly";
+  return true;
+}
+
 #define DEG "\xF8"   // degree sign in the OLED's CP437 font
 
 int Gateway::weatherPages(OledPage* pg, int max) {
@@ -1067,6 +1128,10 @@ int Gateway::weatherPages(OledPage* pg, int max) {
   float p = seaLevelPressure(t.station_pressure_mb, t.temp_c);
   if (_cfg.pressure_units == 1) { snprintf(big, sizeof(big), "%.0f", p);            snprintf(sub, sizeof(sub), "hPa  (%.2f inHg)", p * 0.02953f); }
   else                          { snprintf(big, sizeof(big), "%.2f", p * 0.02953f); snprintf(sub, sizeof(sub), "inHg  (%.0f hPa)", p); }
+  {
+    float ch; const char* w;
+    if (pressureTrend(ch, w)) snprintf(sub, sizeof(sub), "%s, %s", _cfg.pressure_units == 1 ? "hPa" : "inHg", w);   // "inHg, falling slowly"
+  }
   add("PRESSURE", big, sub);
 
   // wind

@@ -114,8 +114,8 @@ static void setDefaults(GatewayConfig& c) {
   copyStr(c.ntp2, sizeof(c.ntp2), "time.nist.gov");
   c.mqtt_port = 1883;
   c.discovery = 1;
-  snprintf(c.mqtt_client_id, sizeof(c.mqtt_client_id), "meshgw-%02x%02x", a, b);
-  snprintf(c.base_topic, sizeof(c.base_topic), "meshgw/%02x%02x", a, b);
+  snprintf(c.mqtt_client_id, sizeof(c.mqtt_client_id), "sensorgw-%02x%02x", a, b);
+  snprintf(c.base_topic, sizeof(c.base_topic), "sensorgw/%02x%02x", a, b);
   copyStr(c.disc_prefix, sizeof(c.disc_prefix), "homeassistant");
   c.dm_enabled = 1;
   c.rate_per_min = 10;

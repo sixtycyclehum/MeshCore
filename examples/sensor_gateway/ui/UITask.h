@@ -3,7 +3,7 @@
 #include <helpers/ui/BaseUITask.h>
 #include <helpers/CommonCLI.h>
 
-// MQTT gateway screen:
+// Sensor gateway screen:
 //   wake (boot / PRG press) -> Wi-Fi + radio info page at full brightness
 //   -> dimmed entity pages, one every few seconds, for a few minutes -> blank.
 // Single PRG press restarts the cycle; long press powers off (as stock).

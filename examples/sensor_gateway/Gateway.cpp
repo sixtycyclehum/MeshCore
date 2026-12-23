@@ -105,7 +105,7 @@ static const char* mqttErrorText(int e) {
 
 bool Gateway::handleCommand(char* cmd, char* reply) {
   if (strcmp(cmd, "ver") == 0) {   // answer before MeshCore's own 'ver' so both versions show
-    snprintf(reply, 160, "MQTT gateway v%s (MeshCore %s, %s)", GATEWAY_VERSION, FIRMWARE_VERSION, FIRMWARE_BUILD_DATE);
+    snprintf(reply, 160, "Sensor gateway v%s (MeshCore %s, %s)", GATEWAY_VERSION, FIRMWARE_VERSION, FIRMWARE_BUILD_DATE);
     return true;
   }
   if (strcmp(cmd, "mqtt") == 0) {

@@ -1,6 +1,6 @@
 #pragma once
 //
-// MQTT <-> MeshCore gateway for Home Assistant: ties the modules together.
+// Sensor gateway: Home Assistant states and commands over the mesh. Ties the modules together.
 //
 //   Net        Wi-Fi, set-up hotspot, NTP          (network task, core 0)
 //   Mqtt       broker connection, HA discovery     (network task, core 0)

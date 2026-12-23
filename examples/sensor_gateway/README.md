@@ -1,19 +1,22 @@
-# MQTT Gateway
+# Sensor Gateway
 
 MeshCore sensor firmware for the Heltec V3. Read and control Home Assistant entities over the
-mesh, through a local MQTT broker. No internet needed.
+mesh. No internet needed.
+
+**This is not a mesh bridge.** Mesh packets are never sent over MQTT or the internet. MQTT only links
+the node to your own Home Assistant: entity states in, commands out, and the node's own status.
 
 `shoplights.on` → `Shop lights: ON`
 
 ## Install
 
-`pio run -e Heltec_v3_mqtt_gateway -t upload`
+`pio run -e Heltec_v3_sensor_gateway -t upload`
 
 First install over other firmware: erase the board first (`-t erase`), or flash the `-merged.bin`.
 
 ## Setup
 
-1. Join Wi-Fi `MQTT-GW-XXXX` (password `password`) → http://192.168.4.1, login `admin` / `password`.
+1. Join Wi-Fi `Sensor-GW-XXXX` (password `password`) → http://192.168.4.1, login `admin` / `password`.
 2. **Settings:** Wi-Fi, radio preset (starts on EU), node name, and a **new admin password**.
    Control over the mesh stays off until the password is changed.
 3. **Settings → MQTT broker:** use its IP address. For outages, point NTP server 1 at your router
@@ -68,7 +71,7 @@ Commands in, one automation per entity:
 ```yaml
 triggers:
   - trigger: mqtt
-    topic: meshgw/xxxx/set/shoplights     # the entity's command topic
+    topic: sensorgw/xxxx/set/shoplights     # the entity's command topic
 actions:
   - action: "switch.turn_{{ trigger.payload | lower }}"
     target: { entity_id: switch.shop_lights }

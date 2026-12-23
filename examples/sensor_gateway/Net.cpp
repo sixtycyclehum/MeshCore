@@ -13,7 +13,7 @@ Net net;
 void Net::begin() {
   uint8_t a, b;
   macTail(a, b);
-  snprintf(_ap_name, sizeof(_ap_name), "MQTT-GW-%02X%02X", a, b);
+  snprintf(_ap_name, sizeof(_ap_name), "Sensor-GW-%02X%02X", a, b);
   _down_since = millis();
   setenv("TZ", gw_cfg.tz, 1);
   tzset();

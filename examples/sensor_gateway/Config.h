@@ -1,6 +1,6 @@
 #pragma once
 //
-// Settings and shared helpers for the MQTT <-> MeshCore gateway.
+// Settings and shared helpers for the sensor gateway.
 //
 // Three tasks touch this data: the mesh loop (core 1), the network task (core 0) and the
 // web server's task. Everything shared is guarded by one recursive lock: use `GwLock l;`

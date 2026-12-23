@@ -1,10 +1,10 @@
 #pragma once
-// Single-page web UI for the MQTT gateway. Served at "/".
+// Single-page web UI for the Sensor gateway. Served at "/".
 
 static const char WEB_PAGE_HTML[] PROGMEM = R"HTML(<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>MQTT gateway</title>
+<title>Sensor gateway</title>
 <style>
 :root{--bg:#f4f5f2;--card:#fff;--ink:#1d2321;--mute:#66706c;--line:#dde1dd;--acc:#1f6f5c;--bad:#b3412e;--ok:#2d7d46}
 @media (prefers-color-scheme:dark){:root{--bg:#141816;--card:#1d2220;--ink:#e6ebe8;--mute:#93a09a;--line:#2e3532;--acc:#5cc2a4;--bad:#e2775f;--ok:#6cc488}}
@@ -67,7 +67,7 @@ button.del{border-color:var(--bad);background:none;color:var(--bad)}
 button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visible{outline:2px solid var(--acc);outline-offset:1px}
 code{font:12.5px ui-monospace,Menlo,Consolas,monospace}
 </style></head><body><main>
-<header><h1 id="node">MQTT gateway</h1><span id="wifi" class="pill">Wi-Fi</span><span id="mq" class="pill">MQTT</span><span id="clk" class="pill">Clock</span></header>
+<header><h1 id="node">Sensor gateway</h1><span id="wifi" class="pill">Wi-Fi</span><span id="mq" class="pill">MQTT</span><span id="clk" class="pill">Clock</span></header>
 <section class="warn" id="pwwarn" hidden><b>Set a new admin password.</b> It's still "password", so commands from the mesh are refused. Change it under Settings, Mesh node.</section>
 <nav role="tablist"><button data-tab="ents">Entities</button><button data-tab="bots">Channel bots</button><button data-tab="people">People</button><button data-tab="log">Command log</button><button data-tab="cons">Console</button><button data-tab="settings">Settings</button></nav>
 
@@ -192,7 +192,7 @@ code{font:12.5px ui-monospace,Menlo,Consolas,monospace}
 <p class="note">Radio changes take effect after a reboot. A new admin password also changes the web login and the set-up hotspot password.</p></section>
 </form>
 </div>
-<footer><span id="ver">MQTT gateway</span> · Firmware update: <a href="/update">/update</a> · login <code>admin</code> / node admin password</footer>
+<footer><span id="ver">Sensor gateway</span> · Firmware update: <a href="/update">/update</a> · login <code>admin</code> / node admin password</footer>
 </main>
 <script>
 const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)],f=$('#f'),ef=$('#ef'),mf=$('#mf');
@@ -215,8 +215,8 @@ function pill(el,txt,ok){el.textContent=txt;el.className='pill '+(ok===true?'ok'
 const MERR={'-4':'timed out','-3':'connection lost','-2':"can't reach the broker",'2':'client ID rejected','4':'wrong username or password','5':'not authorized'};
 async function status(){
  try{const s=await get('/api/status');
- $('#node').textContent=s.node||'MQTT gateway';document.title=s.node||'MQTT gateway';
- $('#ver').textContent=`MQTT gateway v${s.version} (MeshCore ${s.meshcore_version}) · ${Math.round(s.heap/1024)} KB free`;
+ $('#node').textContent=s.node||'Sensor gateway';document.title=s.node||'Sensor gateway';
+ $('#ver').textContent=`Sensor gateway v${s.version} (MeshCore ${s.meshcore_version}) · ${Math.round(s.heap/1024)} KB free`;
  const w=s.wifi,m=s.mqtt;pill($('#wifi'),w.connected?`Wi-Fi ${w.ssid} · ${w.ip} · ${w.rssi} dBm`:(w.ap?`Set-up hotspot ${w.ap}`:'Wi-Fi down'),w.connected);
  pill($('#clk'),s.time?s.local_time:'Clock not set',!!s.time);
  pill($('#mq'),!m.enabled?'MQTT off':m.connected?'MQTT connected':'MQTT: '+(MERR[m.error]||'connecting'),m.enabled?m.connected:null);

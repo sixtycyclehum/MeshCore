@@ -139,7 +139,7 @@ long UITask::renderCurrScreen() {
     _display->drawXbm((_display->width() - 128) / 2, 3, meshcore_logo, 128, 13);
     _display->setColor(UIColor::primary_txt);
     _display->setTextSize(1);
-    _display->drawTextCentered(_display->width() / 2, 22, "MQTT gateway v" GATEWAY_VERSION);
+    _display->drawTextCentered(_display->width() / 2, 22, "Sensor gateway v" GATEWAY_VERSION);
     _display->drawTextCentered(_display->width() / 2, 35, _version_info);
     _display->drawTextCentered(_display->width() / 2, 48, _role_label);
   } else if (_phase == PH_INFO) {

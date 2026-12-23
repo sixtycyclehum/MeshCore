@@ -64,7 +64,7 @@ static String nodeId() {
   uint8_t a, b;
   macTail(a, b);
   char s[16];
-  snprintf(s, sizeof(s), "meshgw_%02x%02x", a, b);
+  snprintf(s, sizeof(s), "sensorgw_%02x%02x", a, b);
   return s;
 }
 
@@ -100,7 +100,7 @@ void Mqtt::discovery(bool on) {
     dev["identifiers"][0] = id;
     dev["name"] = gateway.nodeName();
     dev["manufacturer"] = "MeshCore";
-    dev["model"] = "MQTT gateway";
+    dev["model"] = "Sensor gateway";
     dev["sw_version"] = GATEWAY_VERSION;
     String s;
     serializeJson(d, s);

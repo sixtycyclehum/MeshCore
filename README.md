@@ -1,16 +1,17 @@
-# Tempest Weather Gateway for MeshCore
+# Sensor Gateway for MeshCore
 
-MeshCore sensor firmware for the **Heltec V3** that puts a **WeatherFlow Tempest** on the mesh.
+MeshCore sensor firmware for the **Heltec V3** that puts your **Home Assistant** on the mesh, for when the internet is down.
 
-- Weather as telemetry, plus plain-English `wx` replies from a channel bot
-- Web page for all settings, with a command console
-- OLED weather display
-- MQTT inputs and an optional packet observer (LetsMesh, MeshMapper, custom)
+- Ask for a state (`shoplights`) or control something (`shoplights.on`), confirmed by Home Assistant
+- Channel bots, DMs and telemetry, with access levels, PINs and a command log
+- Web page for all settings, states on the OLED
 
-**Install:** get the latest [release](https://github.com/sixtycyclehum/MeshCore/releases/latest), open https://flasher.meshcore.io → Custom Firmware → pick the `-merged.bin` file.
+**Not a mesh bridge:** mesh packets never go over MQTT or the internet. MQTT only links the node to your own Home Assistant.
 
-**Docs:** [examples/tempest_sensor/README.md](examples/tempest_sensor/README.md)
+**Install:** get the latest Sensor Gateway from [releases](https://github.com/sixtycyclehum/MeshCore/releases?q=%22Sensor+Gateway%22), open https://flasher.meshcore.io → Custom Firmware → pick the `-merged.bin` file.
 
-**Build:** `pio run -e Heltec_v3_tempest_gateway`
+**Docs:** [examples/sensor_gateway/README.md](examples/sensor_gateway/README.md)
+
+**Build:** `pio run -e Heltec_v3_sensor_gateway`
 
 Unofficial. Built on [MeshCore](https://github.com/meshcore-dev/MeshCore) (MIT).

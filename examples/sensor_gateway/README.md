@@ -10,9 +10,12 @@ the node to your own Home Assistant: entity states in, commands out, and the nod
 
 ## Install
 
-`pio run -e Heltec_v3_sensor_gateway -t upload`
+At https://flasher.meshcore.io → **Custom Firmware**:
 
-First install over other firmware: erase the board first (`-t erase`), or flash the `-merged.bin`.
+- `-merged.bin`: new install. Erases the board, including its identity.
+- `-update.bin`: update. Keeps settings. Also works from the board's `/update` page.
+
+Or build it: `pio run -e Heltec_v3_sensor_gateway -t erase -t upload`
 
 ## Setup
 

@@ -37,9 +37,27 @@ Or build it: `pio run -e Heltec_v3_sensor_gateway -t erase -t upload`
 | `yes 42` | answers a confirm step, within 60 s |
 | `list`, `list 2` | what you can use here (`!list` on Public) |
 
-They work on bot channels, in DMs, and in an admin's Command Line. The reply comes from the state
+They work on bot channels and in an admin's Command Line. DMs work too, but only from software that can
+message a sensor node. The official MeshCore app can't at the moment. The reply comes from the state
 topic. If it doesn't change in time you get `sent but NOT confirmed`; if MQTT is down, the command
 is refused, never sent late.
+
+## Pins on the board
+
+An entity can be a pin instead of an MQTT topic. It works with no Wi-Fi, broker or Home Assistant.
+
+| Type | Does |
+|---|---|
+| switch | output, stays on or off; can turn itself off after a set time |
+| button | output, one short pulse |
+| sensor | input, on or off, such as a door contact between the pin and GND |
+
+- Use GPIO **2, 4, 5, 6 or 7**. The others are taken by the radio, screen, battery, USB or GPS.
+- 3.3 V only. A pin can signal a relay board or MOSFET, not power a load.
+- Pins float for a moment while the board restarts.
+- The reply tells you what the pin did, not whether the thing on the other end worked.
+- **Share it with Home Assistant** adds it there by itself. Anyone on your broker can then switch it,
+  without the mesh permissions or PIN.
 
 ## Who can do what
 
@@ -90,8 +108,12 @@ The node also shows up in Home Assistant by itself: online, battery, Wi-Fi, mesh
 - Telemetry: an entity can also be sent as an LPP value on channel 2–255. Subscribers only get what
   guests may read.
 - MQTT messages over 2 KB are ignored.
+- Hashtag channels are always lower case, as in the apps.
 - Screen: PRG wakes it, hold PRG to power off.
 - Rescue over serial: `wifi ssid <name>`, `wifi pass <password>`, `wifi apply`. Also `wifi`, `mqtt`, `ver`.
+- From an admin's Command Line: `mqtt host <ip[:port]>`, `mqtt user`, `mqtt pass`, `mqtt on|off`, `mqtt apply`,
+  `bot <1-8> on|off`, `ver gateway`. Entities and bots are set up on the web page. Mesh settings can
+  also be changed in the app.
 
 ## Credits
 

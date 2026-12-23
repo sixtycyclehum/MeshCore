@@ -56,6 +56,7 @@ void Mqtt::subscribeAll() {
   // subscribing again makes the broker resend retained states, which is what a changed entity needs
   for (auto& w : want) client.subscribe(w.c_str());
   subscribed = want;
+  _sub_at = millis();
 }
 
 /* ------------------------------------------------------------------ Home Assistant discovery */
@@ -108,6 +109,61 @@ void Mqtt::discovery(bool on) {
   }
 }
 
+/* ------------------------------------------------------------------ pins shared with Home Assistant */
+
+void Mqtt::forgetPin(int ent, const char* kw) {
+  GwLock l;
+  _pin_forget |= 1UL << ent;
+  _pin_clear += String("pin/") + kw + "/state\n";
+}
+
+static const char* pinComponent(const Entity& e) { return e.type == ENT_SWITCH ? "switch" : e.type == ENT_BUTTON ? "button" : "binary_sensor"; }
+
+void Mqtt::pinDiscovery() {
+  String id = nodeId(), base = gw_cfg.base_topic, clear;
+  uint32_t forget;
+  { GwLock l; forget = _pin_forget; _pin_forget = 0; clear = _pin_clear; _pin_clear = ""; }
+  for (int from = 0, nl; (nl = clear.indexOf('\n', from)) >= 0; from = nl + 1) sub(clear.substring(from, nl).c_str(), "", true);
+  Entity e;
+  for (int i = 0; i < GW_ENTITIES; i++) {
+    bool have = entities.get(i, e) && e.source == SRC_PIN && e.pin_share && gw_cfg.discovery;
+    static const char* COMPS[] = { "switch", "button", "binary_sensor" };
+    for (const char* c : COMPS) {
+      String topic = String(gw_cfg.disc_prefix) + "/" + c + "/" + id + "/pin" + i + "/config";
+      if (!have || strcmp(c, pinComponent(e)) != 0) { if (forget & (1UL << i)) client.publish(topic.c_str(), "", true); continue; }
+      JsonDocument d;
+      d["name"] = e.name;
+      d["unique_id"] = id + "_pin" + i;
+      String t = base + "/pin/" + e.keyword;
+      if (e.type != ENT_BUTTON) d["state_topic"] = t + "/state";
+      if (e.type != ENT_SENSOR) d["command_topic"] = t + "/set";
+      if (e.type == ENT_BUTTON) d["payload_press"] = "press";
+      else { d["payload_on"] = "on"; d["payload_off"] = "off"; }
+      d["availability_topic"] = base + "/status";
+      JsonObject dev = d["device"].to<JsonObject>();
+      dev["identifiers"][0] = id;
+      dev["name"] = gateway.nodeName();
+      String s;
+      serializeJson(d, s);
+      client.publish(topic.c_str(), s.c_str(), true);
+    }
+    if (have || (entities.get(i, e) && e.source == SRC_PIN && e.pin_share)) { GwLock l; _pin_dirty |= 1UL << i; }
+  }
+}
+
+void Mqtt::publishPins() {
+  uint32_t m;
+  { GwLock l; m = _pin_dirty; _pin_dirty = 0; }
+  Entity e;
+  EntityState s;
+  for (int i = 0; m && i < GW_ENTITIES; i++) {
+    if (!(m & (1UL << i)) || !entities.get(i, e, &s) || e.source != SRC_PIN || !e.pin_share || !s.valid || !Entities::hasState(e)) continue;
+    char suffix[40];
+    snprintf(suffix, sizeof(suffix), "pin/%s/state", e.keyword);
+    if (!sub(suffix, s.text, true)) { GwLock l; _pin_dirty |= 1UL << i; }
+  }
+}
+
 void Mqtt::publishState() {
   JsonDocument d;
   d["battery_v"] = serialized(String(_batt / 1000.0f, 2));
@@ -130,6 +186,7 @@ void Mqtt::onConnect() {
   discovery(gw_cfg.discovery);
   subscribed.clear();
   subscribeAll();
+  pinDiscovery();
   _next_state = millis();
 }
 
@@ -175,7 +232,8 @@ void Mqtt::loop() {
     _up = true;
   }
 
-  if (_resub) { _resub = false; subscribeAll(); }
+  if (_resub) { _resub = false; subscribeAll(); pinDiscovery(); }
+  if (_pin_dirty) publishPins();
 
   // incoming: a few per pass, so 32 retained states arrive quickly
   for (int i = 0; i < 8; i++) {

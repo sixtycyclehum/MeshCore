@@ -16,12 +16,33 @@ static void botDefaults(Bot& b) {
   b.cooldown_s = 10;
 }
 
+// A hashtag channel's key is made from its name, and the apps only use lower case: "#Home" would be a
+// different channel that nobody else can join.
+static void fixHashtag(Bot& b) {
+  if (b.channel[0] == '#' && !b.key_hex[0]) for (char* p = b.channel; *p; p++) *p = tolower((unsigned char)*p);
+}
+
+bool botEnable(int i, bool on) {
+  Bot b;
+  { GwLock l; b = bots[i]; }
+  if (!b.channel[0]) return false;
+  b.enabled = on;
+  char k[8];
+  botKey(i, k, sizeof(k));
+  if (!nvsSave(k, &b, sizeof(b))) return false;
+  GwLock l;
+  bots[i] = b;
+  bots_version++;
+  return true;
+}
+
 void botsBegin() {
   for (int i = 0; i < GW_BOTS; i++) {
     char k[8];
     botKey(i, k, sizeof(k));
     botDefaults(bots[i]);
     nvsOverlay(k, &bots[i], sizeof(Bot));
+    fixHashtag(bots[i]);
   }
 }
 
@@ -86,6 +107,7 @@ bool botApply(const char* body, size_t len, String& err) {
   const char* k = d["key_hex"] | "";
   if (k[0] && !isHex(k, 32)) { err = "Channel key must be 32 hex characters (or blank)"; return false; }
   copyStr(b.key_hex, sizeof(b.key_hex), k);
+  fixHashtag(b);
   cleanText(b.trigger, sizeof(b.trigger), d["trigger"] | "");
   if (strchr(b.trigger, ' ')) { err = "The status word must be a single word"; return false; }
   if (b.trigger[0] && entities.find(b.trigger) >= 0) { err = String("\"") + b.trigger + "\" is already an entity keyword"; return false; }

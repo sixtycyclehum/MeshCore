@@ -7,10 +7,12 @@
 #include "Config.h"
 #include "AccessLog.h"
 #include <CayenneLPP.h>
+#include <ArduinoJson.h>
 
 #define ENT_VALUES  6
 
 enum EntityType : uint8_t { ENT_SWITCH = 0, ENT_LOCK, ENT_SENSOR, ENT_NUMBER, ENT_COVER, ENT_BUTTON, ENT_TYPE_COUNT };
+enum EntitySource : uint8_t { SRC_MQTT = 0, SRC_PIN };
 enum GuardMode  : uint8_t { GUARD_NONE = 0, GUARD_PIN, GUARD_CONFIRM };
 
 // LPP types an entity can be reported as in telemetry
@@ -52,6 +54,15 @@ struct Entity {
   char     units[8];
   char     pin[9];
   EntityValue values[ENT_VALUES];
+  // since 0.2.0: entities on a pin (see Pins.h)
+  uint8_t  source;        // EntitySource
+  uint8_t  gpio;
+  uint8_t  pin_low;       // on = low: active-low relay boards, contacts wired to ground
+  uint8_t  pin_boot;      // output at start-up: 0 off, 1 on, 2 as before
+  uint8_t  pin_share;     // also on MQTT, with Home Assistant discovery
+  uint8_t  _pad2;
+  uint16_t auto_off_s;    // switch: turns itself off again (0 = never)
+  uint16_t pulse_ms;      // button
   // ---- append new fields below ----
 };
 
@@ -83,7 +94,10 @@ public:
   String listJson() const;                                    // short: for the table and live state
   String entityJson(int i) const;                             // one, in full
   bool apply(const char* body, size_t len, String& err);      // add / change / delete one; takes effect at once
-  void topics(int i, char* state_topic, size_t sz) const;
+  void topics(int i, char* topic, size_t sz) const;         // what to subscribe to
+
+  // a pin changed (or was set)
+  void setLocal(int i, const char* text);
 
   // network task: an MQTT message arrived
   void onMessage(const char* topic, const char* payload, size_t len);
@@ -92,11 +106,13 @@ public:
   static bool matches(const Entity& e, const EntityState& s, const EntityValue* v, bool is_number, float number);
   static const EntityValue* findValue(const Entity& e, const char* word);
   static const char* typeName(uint8_t t);
+  static bool hasState(const Entity& e) { return e.source == SRC_PIN ? e.type != ENT_BUTTON : e.state_topic[0] != 0; }
 
 private:
   Entity*     _e = nullptr;     // heap, so it isn't in every build's static RAM
   EntityState _s[GW_ENTITIES];
   void format(int i, char* out, size_t sz, bool with_age) const;
+  bool applyPin(int i, Entity& e, JsonDocument& d, String& err);
 };
 
 extern Entities entities;

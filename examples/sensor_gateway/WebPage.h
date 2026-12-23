@@ -80,33 +80,42 @@ code{font:12.5px ui-monospace,Menlo,Consolas,monospace}
 </section>
 <form id="ef" hidden><section><h2 id="etitle">Entity</h2>
 <div class="form">
+<div><label>Connected to</label><select name="source"><option value="mqtt">Home Assistant (MQTT)</option><option value="pin">A pin on this board</option></select></div>
 <div><label>Type</label><select name="type"><option>switch</option><option>lock</option><option>sensor</option><option>number</option><option>cover</option><option>button</option></select></div>
 <div><label>Keyword (what people send)</label><input name="keyword" maxlength="15" autocapitalize="off" spellcheck="false" placeholder="shoplights" required></div>
 <div><label>Name (shown in replies)</label><input name="name" maxlength="23" placeholder="Shop lights"></div>
 </div>
-<fieldset><legend>State</legend><div class="form">
-<div><label>State topic</label><input name="state_topic" maxlength="95" autocapitalize="off" spellcheck="false"></div>
-<div><label>JSON key (blank = whole payload)</label><input name="json_key" maxlength="47" autocapitalize="off" spellcheck="false" placeholder="state or sensor.temp"></div>
-<div><label>Units</label><input name="units" maxlength="7" placeholder="°F"></div>
-<div><label>Decimals</label><select name="decimals"><option value="-1">As received</option><option>0</option><option>1</option><option>2</option><option>3</option></select></div>
-<div><label>Mark as old after (min, 0 = never)</label><input name="stale_min" type="number" min="0" max="10080"></div>
+<fieldset id="pinset2"><legend>Pin</legend><div class="form">
+<div><label>GPIO</label><select name="gpio"><option>2</option><option>4</option><option>5</option><option>6</option><option>7</option></select></div>
+<div><label id="lowl">On means</label><select name="pin_low"><option value="0"></option><option value="1"></option></select></div>
+<div class="psw"><label>When the board starts</label><select name="pin_boot"><option value="0">Off</option><option value="1">On</option><option value="2">Same as before</option></select></div>
+<div class="psw"><label>Turn off by itself after (seconds, 0 = never)</label><input name="auto_off_s" type="number" min="0" max="43200"></div>
+<div class="pbt"><label>Press lasts (milliseconds)</label><input name="pulse_ms" type="number" min="50" max="10000"></div>
+<div class="chk"><input type="checkbox" name="pin_share" id="psh"><label for="psh" style="margin:0;color:var(--ink)">Also share it with Home Assistant</label></div>
+</div><p class="note" id="pnote"></p></fieldset>
+<fieldset id="stset"><legend>State</legend><div class="form">
+<div class="mq"><label>State topic</label><input name="state_topic" maxlength="95" autocapitalize="off" spellcheck="false"></div>
+<div class="mq"><label>JSON key (blank = whole payload)</label><input name="json_key" maxlength="47" autocapitalize="off" spellcheck="false" placeholder="state or sensor.temp"></div>
+<div class="mq"><label>Units</label><input name="units" maxlength="7" placeholder="°F"></div>
+<div class="mq"><label>Decimals</label><select name="decimals"><option value="-1">As received</option><option>0</option><option>1</option><option>2</option><option>3</option></select></div>
+<div class="mq"><label>Mark as old after (min, 0 = never)</label><input name="stale_min" type="number" min="0" max="10080"></div>
 <div><label>Who can read it</label><select name="read_level"></select></div>
 </div></fieldset>
 <fieldset id="ctl"><legend>Control</legend>
-<div class="chk"><input type="checkbox" name="writable" id="ew"><label for="ew" style="margin:0;color:var(--ink)">Allow commands</label></div>
+<div class="chk mq"><input type="checkbox" name="writable" id="ew"><label for="ew" style="margin:0;color:var(--ink)">Allow commands</label></div>
 <div id="ctlbody"><div class="form" style="margin-top:10px">
-<div><label>Command topic</label><input name="cmd_topic" maxlength="95" autocapitalize="off" spellcheck="false"></div>
+<div class="mq"><label>Command topic</label><input name="cmd_topic" maxlength="95" autocapitalize="off" spellcheck="false"></div>
 <div><label>Who can control it</label><select name="write_level"></select></div>
 <div><label>Extra step</label><select name="guard"><option value="0">None</option><option value="1">PIN</option><option value="2">Confirm ("yes 42")</option></select></div>
 <div id="pinbox"><label>PIN, 4–8 digits <span id="pinset"></span></label><input name="pin" inputmode="numeric" maxlength="8" autocomplete="off"></div>
-<div><label>Wait for confirmation (seconds)</label><input name="timeout_s" type="number" min="2" max="60"></div>
+<div class="mq"><label>Wait for confirmation (seconds)</label><input name="timeout_s" type="number" min="2" max="60"></div>
 <div class="num"><label>Lowest number</label><input name="num_min" type="number" step="any"></div>
 <div class="num"><label>Highest number</label><input name="num_max" type="number" step="any"></div>
 <div class="num"><label>Number payload (blank = just the number)</label><input name="num_payload" maxlength="47" autocapitalize="off" spellcheck="false" placeholder='{"brightness":{value}}'></div>
 </div>
 <p class="note" id="wnote"></p></div></fieldset>
 <fieldset id="peep"><legend>Listed people for this entity</legend><div class="checks" id="epeople"></div></fieldset>
-<fieldset><legend id="vlegend">Values</legend><div class="scroll"><table><thead><tr><th>Word</th><th class="vp">Payload to send</th><th>State when true</th><th class="vg">Extra step</th><th></th></tr></thead><tbody id="vals"></tbody></table></div>
+<fieldset id="vset"><legend id="vlegend">Values</legend><div class="scroll"><table><thead><tr><th>Word</th><th class="vp">Payload to send</th><th>State when true</th><th class="vg">Extra step</th><th></th></tr></thead><tbody id="vals"></tbody></table></div>
 <div class="bar" style="margin-top:8px"><button type="button" class="ghost sm" id="vadd">Add value</button></div><p class="note" id="vnote"></p></fieldset>
 <fieldset><legend>Also show it</legend><div class="form">
 <div class="chk"><input type="checkbox" name="oled" id="eo"><label for="eo" style="margin:0;color:var(--ink)">On the screen</label></div>
@@ -160,12 +169,12 @@ code{font:12.5px ui-monospace,Menlo,Consolas,monospace}
 <div><label>This node's base topic</label><input name="base_topic" maxlength="47"></div>
 <div class="chk"><input type="checkbox" name="discovery" id="di"><label for="di" style="margin:0;color:var(--ink)">Show this node in Home Assistant</label></div>
 <div><label>Discovery prefix</label><input name="disc_prefix" maxlength="23"></div>
-</div><p class="note">Use the broker's IP address: names may not resolve when the internet is down.</p></section>
+</div><p class="note">Use the broker's IP address: names may not resolve when the internet is down. From the app's Command Line: <code>mqtt host 192.168.1.10</code>, <code>mqtt user</code>, <code>mqtt pass</code>, <code>mqtt on</code>, then <code>mqtt apply</code>.</p></section>
 
 <section><h2>Mesh commands</h2><div class="form">
 <div class="chk"><input type="checkbox" name="dm_enabled" id="dme"><label for="dme" style="margin:0;color:var(--ink)">Answer DMs from people logged in</label></div>
 <div><label>Requests per minute, per person or channel</label><input name="rate_per_min" type="number" min="1" max="60"></div>
-</div></section>
+</div><p class="note">Some third-party software can send a DM to a sensor node. The official MeshCore app can't at the moment, so there admins use the Command Line and everyone else uses a channel bot.</p></section>
 
 <section><h2>Screen</h2><div class="form">
 <div><label>Info page after waking (seconds)</label><input name="oled_info_s" type="number" min="1" max="255"></div>
@@ -233,8 +242,8 @@ function actsHtml(e){if(!e.writable)return '<span class="old">read-only</span>';
  return (e.words||[]).map(w=>`<button type="button" class="ghost" data-cmd="${esc(e.keyword+'.'+w)}">${esc(w)}</button>`).join('')+
  (e.type=='number'?`<input type="number" step="any" min="${e.min}" max="${e.max}" aria-label="${esc(e.name)} value" placeholder="${e.min}–${e.max}"><button type="button" class="ghost" data-num="${esc(e.keyword)}">set</button>`:'')}
 async function loadEnts(){ents=(await get('/api/entities')).entities;
- const s=JSON.stringify(ents.map(e=>[e.i,e.keyword,e.name,e.words,e.writable,e.min,e.max,e.type]));
- if(s!=sig){sig=s;$('#elist').innerHTML=ents.map(e=>`<tr><td>${esc(e.name)}<br><span class="kw">${esc(e.keyword)}</span></td><td id="st${e.i}"></td><td><div class="acts">${actsHtml(e)}</div><div class="res" id="rs${e.i}" role="status"></div></td><td><button type="button" class="ghost sm" data-edit="${e.i}">Edit</button></td></tr>`).join('')||'<tr><td colspan="4" class="old">None yet. Add one to link a keyword to an MQTT topic.</td></tr>';
+ const s=JSON.stringify(ents.map(e=>[e.gpio,e.i,e.keyword,e.name,e.words,e.writable,e.min,e.max,e.type]));
+ if(s!=sig){sig=s;$('#elist').innerHTML=ents.map(e=>`<tr><td>${esc(e.name)}<br><span class="kw">${esc(e.keyword)}${e.gpio?` · GPIO ${e.gpio}`:''}</span></td><td id="st${e.i}"></td><td><div class="acts">${actsHtml(e)}</div><div class="res" id="rs${e.i}" role="status"></div></td><td><button type="button" class="ghost sm" data-edit="${e.i}">Edit</button></td></tr>`).join('')||'<tr><td colspan="4" class="old">None yet. Add one to link a keyword to an MQTT topic.</td></tr>';
   $$('#elist [data-edit]').forEach(b=>b.onclick=()=>edit(+b.dataset.edit));
   $$('#elist [data-cmd]').forEach(b=>b.onclick=()=>test(b,b.dataset.cmd));
   $$('#elist [data-num]').forEach(b=>b.onclick=()=>{const v=b.previousElementSibling.value;if(v!=='')test(b,b.dataset.num+'.'+v)});}
@@ -250,19 +259,28 @@ function valRow(v){const tr=document.createElement('tr');tr.innerHTML=`<td><inpu
  tr.querySelector('button').onclick=()=>{tr.remove();sync()};$('#vals').appendChild(tr)}
 const vals=()=>$$('#vals tr').map(tr=>{const g=k=>tr.querySelector(`[data-v=${k}]`);return{word:g('word').value.trim(),payload:g('payload').value.trim(),state:g('state').value.trim(),guarded:g('guarded').checked}});
 const same=(t)=>JSON.stringify(vals().map(v=>[v.word,v.payload,v.state]))==JSON.stringify(DEF[t].map(v=>v.slice(0,3)));
-function sync(){const t=ef.type.value,sensor=t=='sensor',w=ef.writable.checked&&!sensor;
+function sync(){const pin=ef.source.value=='pin';
+ [...ef.type.options].forEach(o=>{o.disabled=o.hidden=pin&&!['switch','button','sensor'].includes(o.text)});if(ef.type.selectedOptions[0]?.disabled)ef.type.value='switch';
+ const t=ef.type.value,sensor=t=='sensor',w=(pin||ef.writable.checked)&&!sensor;
+ $('#pinset2').hidden=!pin;$$('.mq').forEach(x=>x.style.display=pin?'none':'');$$('.psw').forEach(x=>x.style.display=t=='switch'?'':'none');$$('.pbt').forEach(x=>x.style.display=t=='button'?'':'none');
+ $('#stset').hidden=pin&&t=='button';
+ $('#lowl').textContent=sensor?'Wired to':'On means';ef.pin_low.options[0].text=sensor?'3.3 V (on = high)':'Pin goes high';ef.pin_low.options[1].text=sensor?'GND, like a door contact (on = closed)':'Pin goes low (many relay boards)';
+ $('#pnote').textContent=(sensor?'Never more than 3.3 V on a pin.':'A pin can only signal a relay board or MOSFET, never power something itself. Pins float while the board restarts, so test with nothing dangerous attached.')+' Works with no Wi-Fi or Home Assistant.';
+ $('#vset').hidden=pin&&!sensor&&ef.guard.value=='0';$$('#vals tr').forEach(tr=>{tr.querySelector('[data-v=word]').readOnly=pin&&!sensor;tr.querySelector('[data-v=state]').readOnly=pin&&!sensor;tr.lastElementChild.style.display=pin&&!sensor?'none':''});$('#vadd').style.display=pin&&!sensor?'none':'';
  $('#ctl').hidden=sensor;$('#ctlbody').hidden=!w;$$('.num').forEach(x=>x.style.display=t=='number'?'':'none');
- $$('.vp').forEach(x=>x.style.display=w?'':'none');$$('.vg').forEach(x=>x.style.display=w&&ef.guard.value!='0'?'':'none');
+ $$('.vp').forEach(x=>x.style.display=w&&!pin?'':'none');$$('.vg').forEach(x=>x.style.display=w&&ef.guard.value!='0'?'':'none');
  $('#pinbox').style.display=ef.guard.value=='1'?'':'none';$('#lppch').style.display=ef.lpp_type.value=='none'?'none':'';$('#lppnote').style.display=ef.lpp_type.value=='none'?'none':'';
  $('#peep').hidden=!(people.length&&(ef.read_level.value=='2'||(w&&ef.write_level.value=='2')));
  $('#vadd').disabled=$$('#vals tr').length>=6;
  $('#vlegend').textContent=sensor?'Rename states (optional)':t=='number'?'Named values (optional)':'Values';
- $('#vnote').textContent=sensor?'Example: word "open", state "on" makes a door sensor reply OPEN instead of ON.':w?'The state column is what the state topic says once it worked; that\'s how a command gets confirmed. * accepts any update. Blank matches the word or payload.':'';
+ $('#vnote').textContent=pin&&!sensor?'Tick the ones that need the extra step.':sensor?'Example: word "open", state "on" makes a door sensor reply OPEN instead of ON.':w?'The state column is what the state topic says once it worked; that\'s how a command gets confirmed. * accepts any update. Blank matches the word or payload.':'';
  const n={0:'Anyone who can write on a bot channel with control turned on can use this. Add a PIN or confirm step for anything that matters. Everyone on the channel can read a PIN sent there.',
   1:'Works by DM or Command Line only. Channels can\'t control it.',2:'Works by DM or Command Line only. Channels can\'t control it.'+(people.length?'':' Nobody is listed yet, so admins only.'),3:'Works from an admin\'s Command Line or DM only. Channels can\'t control it.'};
  $('#wnote').textContent=n[ef.write_level.value]}
-ef.addEventListener('change',e=>{if(e.target==ef.type){const t=ef.type.value;if(!cur.used||!$$('#vals tr').length||Object.keys(DEF).some(same)){$('#vals').innerHTML='';DEF[t].forEach(valRow);ef.guard.value=t=='lock'&&ef.guard.value=='0'?'2':ef.guard.value;ef.timeout_s.value=DEFTIME[t]||8}
+ef.addEventListener('change',e=>{if(e.target==ef.source){sync();if(!cur.used&&ef.source.value=='pin'){ef.pin_low.value=ef.type.value=='sensor'?'1':'0'}setVals()}
+ if(e.target==ef.type){if(ef.source.value=='pin'){ef.pin_low.value=ef.type.value=='sensor'?'1':'0';setVals()}const t=ef.type.value;if(!cur.used||!$$('#vals tr').length||Object.keys(DEF).some(same)){$('#vals').innerHTML='';DEF[t].forEach(valRow);ef.guard.value=t=='lock'&&ef.guard.value=='0'?'2':ef.guard.value;ef.timeout_s.value=DEFTIME[t]||8}
  if(!cur.used)ef.writable.checked=t!='sensor'}sync()});
+function setVals(){const t=ef.type.value;if(ef.source.value=='pin'){$('#vals').innerHTML='';({switch:[['on','','on'],['off','','off']],button:[['press','','press']],sensor:[]}[t]||[]).forEach(valRow)}else if(Object.keys(DEF).includes(t)){$('#vals').innerHTML='';DEF[t].forEach(valRow)}}
 let cmdTouched=false;ef.cmd_topic.addEventListener('input',()=>cmdTouched=true);
 ef.keyword.addEventListener('input',()=>{if(!cmdTouched&&!cur.used)ef.cmd_topic.value=ef.keyword.value?`${cfg.base_topic}/set/${ef.keyword.value.toLowerCase()}`:''});
 async function edit(i){await loadPeople();cur=await get('/api/entity?i='+i);cmdTouched=false;
@@ -275,7 +293,7 @@ async function edit(i){await loadPeople();cur=await get('/api/entity?i='+i);cmdT
 $('#enew').onclick=()=>edit(-1);$('#ecancel').onclick=()=>ef.hidden=true;$('#vadd').onclick=()=>{valRow(['','','']);sync()};
 ef.addEventListener('submit',async e=>{e.preventDefault();const b={i:cur.used?cur.i:-1,used:true};
  for(const el of ef.elements){if(!el.name)continue;b[el.name]=el.type=='checkbox'?el.checked:(el.type=='number'||(el.tagName=='SELECT'&&/^-?\d+$/.test(el.value)))?Number(el.value):el.value.trim()}
- b.values=vals();let m=cur.people;$$('#epeople [data-p]').forEach(c=>{m=c.checked?m|1<<c.dataset.p:m&~(1<<c.dataset.p)});b.people=m;
+ if(b.source=='pin')b.writable=b.type!='sensor';b.values=vals();let m=cur.people;$$('#epeople [data-p]').forEach(c=>{m=c.checked?m|1<<c.dataset.p:m&~(1<<c.dataset.p)});b.people=m;
  say('#emsg',null,'Saving…');const r=await post('/api/entity',b);if(r.ok){ef.hidden=true;loadEnts()}else say('#emsg',false,r.error||'Save failed')});
 $('#edel').onclick=async()=>{if(!confirm(`Delete ${cur.name}? It also comes off every channel bot.`))return;const r=await post('/api/entity',{i:cur.i,used:false});if(r.ok){ef.hidden=true;loadEnts()}else say('#emsg',false,r.error)};
 
@@ -288,7 +306,7 @@ const has=(m,i)=>Math.floor(m/2**i)%2==1;
 function botHtml(b,i){return `<details class="slot" data-b="${i}"><summary><span class="dot ${b.enabled?'connected':''}"></span><span class="sn">${i+1}. ${esc(b.channel||'(unused)')}</span><span class="sh">${b.enabled?ents.filter(e=>has(b.entities,e.i)).map(e=>esc(e.keyword)).join(', ')||'no entities chosen':''}</span><span class="st">${b.enabled?(b.can_control?'read + control':'read only'):'off'}</span></summary><div class="slotbody"><div class="form">
  <div class="chk"><input type="checkbox" data-k="enabled" id="be${i}" ${b.enabled?'checked':''}><label for="be${i}" style="margin:0;color:var(--ink)">Enabled</label></div>
  <div class="chk"><input type="checkbox" data-k="can_control" id="bc${i}" ${b.can_control?'checked':''}><label for="bc${i}" style="margin:0;color:var(--ink)">Allow control from this channel</label></div>
- <div><label>Channel (#hashtag, Public, or a name)</label><input data-k="channel" maxlength="31" value="${esc(b.channel)}"></div>
+ <div><label>Channel (#hashtag in lower case, Public, or a name)</label><input data-k="channel" maxlength="31" value="${esc(b.channel)}"></div>
  <div><label>Private key (32 hex, blank for #/Public)</label><input data-k="key_hex" maxlength="32" value="${esc(b.key_hex)}" autocomplete="off" spellcheck="false"></div>
  <div><label>Reply region</label><select data-k="scope_mode"><option value="0">Same as request</option><option value="1">Node default</option><option value="2">This region:</option><option value="3">No region</option></select></div>
  <div class="breg"><label>Region name</label><input data-k="region" maxlength="31" value="${esc(b.region)}" placeholder="us-mi"></div>
@@ -321,7 +339,7 @@ function wireBot(d){const i=+d.dataset.b,q=k=>d.querySelector(`[data-k=${k}]`),t
   const tk=[...on.map(e=>e.keyword),'time','node','mqtt'],box=d.querySelector('.toks');
   if(box.dataset.t!=tk.join()){box.dataset.t=tk.join();box.innerHTML=tk.map(t=>`<button type="button" class="ghost" data-tok="${esc(t)}">{${esc(t)}}</button>`).join('');
   d.querySelectorAll('[data-tok]').forEach(b=>b.onclick=()=>{const t='{'+b.dataset.tok+'}',p=ta.selectionStart;ta.setRangeText(t,p,ta.selectionEnd,'end');ta.focus();dirty();upd()})}later()};
- d.addEventListener('change',()=>{dirty();upd()});d.addEventListener('input',()=>{dirty();upd()});d.addEventListener('toggle',()=>{if(d.open)upd()});
+ d.addEventListener('change',()=>{dirty();upd()});d.addEventListener('input',e=>{const c=q('channel');if(e.target==c&&c.value[0]=='#'&&/[A-Z]/.test(c.value)){const p=c.selectionStart;c.value=c.value.toLowerCase();c.setSelectionRange(p,p)}dirty();upd()});d.addEventListener('toggle',()=>{if(d.open)upd()});
  d.querySelector('.bsave').onclick=async()=>{const o={i};d.querySelectorAll('[data-k]').forEach(el=>{const k=el.dataset.k;o[k]=el.type=='checkbox'?el.checked:(el.type=='number'||k=='scope_mode')?Number(el.value):k=='tmpl'?el.value:el.value.trim()});o.entities=mask(d);
   const id='#bm'+i;say(id,null,'Saving…');const r=await post('/api/bot',o);if(!r.ok){say(id,false,r.error||'Save failed');return}bots=(await get('/api/bots')).bots;const n=drawBot(i);n.open=true;say(id,true,'Saved.')}}
 // redraw one bot, so saving it doesn't lose edits in another

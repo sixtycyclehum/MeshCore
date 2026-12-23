@@ -5,6 +5,7 @@
 #include "Gateway.h"
 #include "Mqtt.h"
 #include "Net.h"
+#include "Pins.h"
 
 #define PUBLIC_CHANNEL_KEY  "8b3387e9c5cdea6ac9e5edbaa115cd72"
 
@@ -217,6 +218,9 @@ protected:
   }
 
   bool handleCustomCommand(uint32_t sender_timestamp, char* command, char* reply) override {
+    // over the mesh, "ver" keeps MeshCore's own wording in case an app reads it; "ver gateway" has ours
+    if (sender_timestamp && strcmp(command, "ver") == 0) return false;
+    if (strcmp(command, "ver gateway") == 0) strcpy(command, "ver");
     return gateway.handleCommand(command, reply);
   }
 
@@ -252,6 +256,7 @@ public:
   void gatewayLoop() {
     if (bots_seen != botsVersion()) { bots_seen = botsVersion(); setupBots(); }   // bots were edited
     sendFinished();
+    pins.loop();
     static unsigned long next_stats = 0;
     if ((long)(millis() - next_stats) >= 0) {
       next_stats = millis() + 30000;

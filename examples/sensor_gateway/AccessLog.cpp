@@ -203,7 +203,7 @@ AccessLog::Fresh AccessLog::checkFresh(const Requester& r, const char* text) {
 /* ------------------------------------------------------------------ log */
 
 const char* AccessLog::resultName(uint8_t r) {
-  static const char* N[] = { "sent", "confirmed", "not confirmed", "not sent", "denied", "wrong PIN", "locked out", "asked to confirm", "refused (old or repeated)", "rate limited" };
+  static const char* N[] = { "sent", "confirmed", "not confirmed", "not sent", "denied", "wrong PIN", "locked out", "asked to confirm", "refused (old or repeated)", "rate limited", "done" };
   return r < sizeof(N) / sizeof(N[0]) ? N[r] : "?";
 }
 
@@ -264,7 +264,7 @@ String AccessLog::logJson() const {
       o["who"] = String(e.who);     // copied: the document is serialized after the lock is gone
       o["what"] = String(e.what);
       o["result"] = resultName(e.result);
-      o["ok"] = e.result == LOG_CONFIRMED || e.result == LOG_SENT || e.result == LOG_ASKED;
+      o["ok"] = e.result == LOG_CONFIRMED || e.result == LOG_SENT || e.result == LOG_ASKED || e.result == LOG_DONE;
     }
   }
   String out;

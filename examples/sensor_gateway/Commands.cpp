@@ -1,6 +1,7 @@
 #include "Commands.h"
 #include "Gateway.h"
 #include "Mqtt.h"
+#include "Pins.h"
 
 #include <esp_random.h>
 
@@ -50,7 +51,7 @@ void Commands::help(const Requester& r, int page, char* out, size_t sz) {
   Entity e;
   for (int i = 0; i < GW_ENTITIES; i++) {
     if (!entities.get(i, e)) continue;
-    bool rd = e.state_topic[0] && mayRead(i, e.read_level, e.people, r);
+    bool rd = Entities::hasState(e) && mayRead(i, e.read_level, e.people, r);
     bool wr = e.writable && mayWrite(i, e.write_level, e.people, r);
     if (!rd && !wr) continue;
     any = true;
@@ -139,7 +140,7 @@ CmdResult Commands::submit(const Requester& r, const ReplyTo& to, const char* te
     snprintf(reply, sz, "%s: not allowed", e.name);
     return CMD_REPLY;
   }
-  if (!e.state_topic[0]) {
+  if (!Entities::hasState(e)) {
     char w[70];
     valueWords(e, w, sizeof(w), "/");
     snprintf(reply, sz, "%s has no state. Send %s.%s", e.name, e.keyword, w);
@@ -232,6 +233,15 @@ CmdResult Commands::set(const Requester& r, const ReplyTo& to, int idx, const ch
     return CMD_REPLY;
   }
 
+  if (e.source == SRC_PIN) {       // right here, no network involved
+    bool ok = pins.write(idx, value);
+    accessLog.add(r, what, ok ? LOG_DONE : LOG_NOT_SENT);
+    if (!ok) snprintf(reply, sz, "%s: didn't work, check its settings", e.name);
+    else if (BUTTON_TYPE(e)) snprintf(reply, sz, "%s: pressed", e.name);
+    else { char st[64]; entities.stateText(idx, st, sizeof(st)); snprintf(reply, sz, "%s: %s", e.name, st); }
+    return CMD_REPLY;
+  }
+
   if (!mqttc.connected()) {
     accessLog.add(r, what, LOG_NOT_SENT);
     snprintf(reply, sz, "%s: NOT sent, MQTT is down", e.name);
@@ -249,7 +259,7 @@ CmdResult Commands::set(const Requester& r, const ReplyTo& to, int idx, const ch
   memset(&j, 0, sizeof(j));
   j.ent = idx;
   j.timeout_s = e.timeout_s;
-  j.has_state = e.state_topic[0] && !BUTTON_TYPE(e);
+  j.has_state = Entities::hasState(e) && !BUTTON_TYPE(e);
   j.is_number = is_number;
   j.number = num;
   if (v) { j.value = *v; j.any_update = strcmp(v->state, "*") == 0; }

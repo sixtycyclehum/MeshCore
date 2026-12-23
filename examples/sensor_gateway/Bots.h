@@ -28,6 +28,7 @@ bool   botGet(int i, Bot& b);                    // copy; false if not enabled
 String botsJson();
 bool   botApply(const char* body, size_t len, String& err);
 void   botsForgetEntity(int ent);
+bool   botEnable(int i, bool on);                // "bot 1 off" from the Command Line
 uint32_t botsVersion();                          // changes when channel keys need re-deriving
 
 // "Shop {shoplights}, door {door}" -> text. Entities outside `allowed`, or not readable by anyone, show as "-".

@@ -5,6 +5,7 @@
 #include "Entities.h"
 #include "Mqtt.h"
 #include "Net.h"
+#include "Pins.h"
 #include "Web.h"
 
 #include <WiFi.h>
@@ -35,6 +36,7 @@ void Gateway::begin(NodePrefs* prefs) {
   configLoad();
   accessLog.begin();
   entities.begin();
+  pins.begin();
   botsBegin();
   net.begin();
   webBegin();
@@ -112,6 +114,37 @@ bool Gateway::handleCommand(char* cmd, char* reply) {
     if (!gw_cfg.mqtt_enabled) strcpy(reply, "MQTT is off");
     else if (mqttc.connected()) snprintf(reply, 160, "MQTT connected to %s:%u", gw_cfg.mqtt_host, gw_cfg.mqtt_port);
     else snprintf(reply, 160, "MQTT %s:%u - %s", gw_cfg.mqtt_host, gw_cfg.mqtt_port, mqttErrorText(mqttc.lastError()));
+    return true;
+  }
+  // enough to get MQTT going from the app's Command Line, without the web page
+  if (strncmp(cmd, "mqtt ", 5) == 0) {
+    const char* a = &cmd[5];
+    GwLock l;
+    GatewayConfig old = gw_cfg;
+    if (strcmp(a, "apply") == 0) { requestRestart(2000); strcpy(reply, "OK - rebooting to apply MQTT"); return true; }
+    if (strcmp(a, "off") == 0) gw_cfg.mqtt_enabled = 0;
+    else if (strcmp(a, "on") == 0) {
+      if (!gw_cfg.mqtt_host[0]) { strcpy(reply, "Err - set 'mqtt host' first"); return true; }
+      gw_cfg.mqtt_enabled = 1;
+    }
+    else if (strncmp(a, "host ", 5) == 0) {
+      copyStr(gw_cfg.mqtt_host, sizeof(gw_cfg.mqtt_host), a + 5);
+      char* c = strchr(gw_cfg.mqtt_host, ':');
+      if (c) { int p = atoi(c + 1); *c = 0; if (p > 0 && p < 65536) gw_cfg.mqtt_port = p; }
+    }
+    else if (strncmp(a, "user ", 5) == 0) copyStr(gw_cfg.mqtt_user, sizeof(gw_cfg.mqtt_user), a + 5);
+    else if (strncmp(a, "pass ", 5) == 0) copyStr(gw_cfg.mqtt_pass, sizeof(gw_cfg.mqtt_pass), a + 5);
+    else { strcpy(reply, "Use: mqtt host <ip[:port]> | user | pass | on | off | apply"); return true; }
+    if (!configSave()) { gw_cfg = old; strcpy(reply, "Err - couldn't save"); }
+    else strcpy(reply, "OK - 'mqtt apply' to restart with it");
+    return true;
+  }
+  if (strcmp(cmd, "bot") == 0 || strncmp(cmd, "bot ", 4) == 0) {
+    int n = atoi(cmd + 3);
+    const char* a = strrchr(cmd, ' ');
+    bool on = a && strcmp(a, " on") == 0, off = a && strcmp(a, " off") == 0;
+    if (n < 1 || n > GW_BOTS || (!on && !off)) strcpy(reply, "Use: bot <1-8> on | off");
+    else strcpy(reply, botEnable(n - 1, on) ? "OK" : "Err - set that bot up on the web page first");
     return true;
   }
   if (strcmp(cmd, "wifi") == 0 || strcmp(cmd, "wifi status") == 0) {

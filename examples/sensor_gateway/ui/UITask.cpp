@@ -324,8 +324,9 @@ long UITask::renderCurrScreen() {
     _display->drawXbm((_display->width() - 128) / 2, 3, meshcore_logo, 128, 13);
     _display->setColor(UIColor::primary_txt);
     _display->setTextSize(1);
-    _display->drawTextCentered(_display->width() / 2, 32, "Turning OFF");
-    _display->drawTextCentered(_display->width() / 2, 48, "Press PRG to cancel");
+    _display->drawTextCentered(_display->width() / 2, 24, "Turning OFF");
+    _display->drawTextCentered(_display->width() / 2, 38, "PRG: cancel");
+    _display->drawTextCentered(_display->width() / 2, 50, "RST: start again");
   } else if (_phase == PH_BOOT) {
     _display->setColor(UIColor::corp_blue);
     _display->drawXbm((_display->width() - 128) / 2, 3, meshcore_logo, 128, 13);
@@ -383,6 +384,6 @@ void UITask::loop() {
 
   BaseUITask::loop();
 
-  // PRG also wakes the board from power off, so wait until it's let go
+  // only RST or a power cycle brings it back
   if (_powering_off_at > 0 && !_btn && (long)(now - _powering_off_at) >= 0) _board->powerOff();   // should not return
 }

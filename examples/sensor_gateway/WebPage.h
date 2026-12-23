@@ -200,7 +200,7 @@ code{font:12.5px ui-monospace,Menlo,Consolas,monospace}
 <div><label>Cycle for (minutes, 0 = never blank)</label><input name="oled_scroll_min" type="number" min="0" max="240"></div>
 <div><label>Dimmed brightness (1–255, full is 207)</label><input name="oled_dim" type="number" min="1" max="255"></div>
 <div class="chk"><input type="checkbox" name="oled_control" id="oct"><label for="oct" style="margin:0;color:var(--ink)">Holding PRG switches what's on the screen</label></div>
-</div><p class="note">Press <b>PRG</b> to wake the screen, then to step through your entities. Hold it to switch the one showing. On the Wi-Fi page, holding it powers the board off. Untick the box if other people can reach the board.</p></section>
+</div><p class="note">Press <b>PRG</b> to wake the screen, then to step through your entities. Hold it to switch the one showing. On the Wi-Fi page, holding it powers the board off; RST starts it again. Untick the box if other people can reach the board.</p></section>
 <div class="bar" style="margin:0 0 14px"><button type="submit">Save &amp; reboot</button><button type="button" class="ghost" id="rb">Reboot</button><span id="msg"></span></div>
 </form>
 <form id="mf">

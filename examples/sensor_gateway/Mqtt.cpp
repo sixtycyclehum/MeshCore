@@ -208,7 +208,7 @@ void Mqtt::loop() {
     if (!configured) {
       client.setServer(gw_cfg.mqtt_host, gw_cfg.mqtt_port);
       client.setBufferSize(MQTT_BUFFER);
-      client.setSocketTimeout(5);
+      client.setSocketTimeout(3);       // it waits by spinning: must stay under the 5 s watchdog
       client.setKeepAlive(15);          // a dead broker is noticed within ~25 s
       client.setCallback([](char* topic, uint8_t* payload, unsigned int len) {
         if (len > MQTT_BUFFER) return;

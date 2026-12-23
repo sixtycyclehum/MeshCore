@@ -247,7 +247,7 @@ const MERR={'-4':'timed out','-3':'connection lost','-2':"can't reach the broker
 async function status(){
  try{const s=await get('/api/status');
  $('#node').textContent=s.node||'Sensor gateway';document.title=s.node||'Sensor gateway';
- $('#ver').textContent=`Sensor gateway v${s.version} (MeshCore ${s.meshcore_version}) · ${Math.round(s.heap/1024)} KB free`;
+ $('#ver').textContent=`Sensor gateway v${s.version} (MeshCore ${s.meshcore_version}) · ${Math.round(s.heap/1024)} KB free${s.bad_restart?` · last restart: ${s.bad_restart}`:''}`;
  const w=s.wifi,m=s.mqtt,h=s.ha;haOn=h.enabled;pill($('#hap'),h.enabled?(h.connected?'Home Assistant connected':'Home Assistant: '+h.status):'Home Assistant off',h.enabled?h.connected:null);pill($('#wifi'),w.connected?`Wi-Fi ${w.ssid} · ${w.ip} · ${w.rssi} dBm`:(w.ap?`Set-up hotspot ${w.ap}`:'Wi-Fi down'),w.connected);
  pill($('#clk'),s.time?s.local_time:'Clock not set',!!s.time);
  pill($('#mq'),!m.enabled?'MQTT off':m.connected?'MQTT connected':'MQTT: '+(MERR[m.error]||'connecting'),m.enabled?m.connected:null);

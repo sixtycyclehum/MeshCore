@@ -12,6 +12,7 @@
 #define PING_MS         25000UL
 #define SILENT_MS       60000UL
 #define READ_TIMEOUT_MS 5000UL
+#define READ_BODY_MS    15000UL     // a big Home Assistant takes a few seconds to start answering
 #define MAX_FOUND       40
 
 HaClient ha;
@@ -48,7 +49,9 @@ private:
   uint64_t _left = 0;
   bool     _fin = false;
   static int raw() {
+    static uint32_t rested = 0;
     uint32_t t = millis();
+    if (t - rested > 50) { delay(2); rested = millis(); }   // a long message mustn't starve the watchdog
     while (!sock.available()) {
       if (!sock.connected() || millis() - t > READ_TIMEOUT_MS) return -1;
       delay(1);
@@ -352,16 +355,41 @@ static bool containsAll(const char* words, const char* a, const char* b) {   // 
   return true;
 }
 
+// Reading a whole answer. WiFiClient waits by spinning, and a long list keeps arriving without a gap; either
+// way nothing else on this core gets a turn, and after 5 s of that the watchdog resets the board. So rest often.
+class Body : public Stream {
+public:
+  Body(WiFiClient& c) : _c(c) { setTimeout(READ_BODY_MS); }
+  int read() override {
+    if (_pos == _len) {
+      if (millis() - _rested > 50 || !_c.available()) { vTaskDelay(pdMS_TO_TICKS(2)); _rested = millis(); }
+      int n = _c.available() ? _c.read(_buf, sizeof(_buf)) : 0;
+      if (n <= 0) return -1;
+      _pos = 0;
+      _len = n;
+    }
+    return _buf[_pos++];
+  }
+  int available() override { return _len - _pos + _c.available(); }
+  int peek() override { return _pos < _len ? _buf[_pos] : _c.peek(); }
+  size_t write(uint8_t) override { return 0; }
+  bool ended() { return !available() && !_c.connected(); }
+private:
+  WiFiClient& _c;
+  uint8_t  _buf[512];
+  int      _pos = 0, _len = 0;
+  uint32_t _rested = millis();
+};
+
 // One GET, body left ready to read. HTTP/1.0 so the answer comes in one piece, not chunked.
-static bool httpGet(WiFiClient& c, const char* path, int& code) {
+static bool httpGet(WiFiClient& c, Body& in, const char* path, int& code) {
   code = 0;
   if (!c.connect(gw_cfg.ha_host, gw_cfg.ha_port)) return false;
-  c.setTimeout(8);
   c.print(String("GET ") + path + " HTTP/1.0\r\nHost: " + gw_cfg.ha_host + "\r\nAuthorization: Bearer " + gw_cfg.ha_token + "\r\n\r\n");
-  String l = c.readStringUntil('\n');
+  String l = in.readStringUntil('\n');
   int sp = l.indexOf(' ');
   code = sp > 0 ? l.substring(sp + 1).toInt() : 0;
-  while (c.connected() || c.available()) { l = c.readStringUntil('\n'); if (l.length() <= 1) break; }
+  while (!in.ended()) { l = in.readStringUntil('\n'); if (l.length() <= 1) break; }
   return code == 200;
 }
 
@@ -372,14 +400,16 @@ void HaClient::runSearch() {
   int seen = 0, matched = 0, code;
   {
     WiFiClient c;
-    if (httpGet(c, "/api/config", code)) {
+    Body in(c);
+    if (httpGet(c, in, "/api/config", code)) {
       JsonDocument f, d;
       f["unit_system"]["temperature"] = true;
-      if (!deserializeJson(d, c, DeserializationOption::Filter(f))) out["temp_unit"] = d["unit_system"]["temperature"].as<String>();
+      if (!deserializeJson(d, in, DeserializationOption::Filter(f))) out["temp_unit"] = d["unit_system"]["temperature"].as<String>();
     }
   }
   WiFiClient c;
-  if (!httpGet(c, "/api/states", code))
+  Body in(c);
+  if (!httpGet(c, in, "/api/states", code))
     err = code == 401 ? "Home Assistant refused the token" : code ? "Home Assistant answered with an error" : "Can't reach Home Assistant";
   else {
     JsonDocument f;
@@ -387,10 +417,10 @@ void HaClient::runSearch() {
     f["state"] = true;
     for (const char* a : { "friendly_name", "device_class", "unit_of_measurement", "min", "max", "min_temp", "max_temp", "hvac_modes", "temperature", "current_temperature" })
       f["attributes"][a] = true;
-    c.find('[');
+    in.find('[');
     do {                                      // one entity at a time: the whole list can be over 1 MB
       JsonDocument d;
-      DeserializationError e = deserializeJson(d, c, DeserializationOption::Filter(f), DeserializationOption::NestingLimit(24));
+      DeserializationError e = deserializeJson(d, in, DeserializationOption::Filter(f), DeserializationOption::NestingLimit(24));
       if (e) { if (seen || e != DeserializationError::InvalidInput) err = "The list was cut short, try again"; break; }
       seen++;
       const char* id = d["entity_id"] | "";
@@ -407,7 +437,7 @@ void HaClient::runSearch() {
       o["state"] = d["state"].as<String>().substring(0, 40);
       JsonObject oa = o["a"].to<JsonObject>();
       for (JsonPairConst p : a) if (strcmp(p.key().c_str(), "friendly_name") != 0 && !p.value().isNull()) oa[String(p.key().c_str())] = p.value();
-    } while (c.findUntil(",", "]"));
+    } while (in.findUntil(",", "]"));
   }
   c.stop();
   if (err && matched == 0) out["error"] = err; else if (err) out["note"] = err;
@@ -431,7 +461,7 @@ bool HaClient::search(const char* text, const char* kind, String& err) {
   _found = "";
   cleanText(_q, sizeof(_q), text);
   copyStr(_kind, sizeof(_kind), kind);
-  if (xTaskCreatePinnedToCore(searchTask, "ha_search", 8192, NULL, 1, NULL, 0) != pdPASS) { _searching = false; err = "Not enough memory"; return false; }
+  if (xTaskCreatePinnedToCore(searchTask, "ha_search", 10240, NULL, 1, NULL, 0) != pdPASS) { _searching = false; err = "Not enough memory"; return false; }
   return true;
 }
 

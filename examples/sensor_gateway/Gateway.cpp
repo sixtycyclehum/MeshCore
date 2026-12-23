@@ -10,6 +10,7 @@
 #include "Web.h"
 
 #include <WiFi.h>
+#include <esp_system.h>
 #include <ArduinoJson.h>
 #include <time.h>
 #include <freertos/FreeRTOS.h>
@@ -18,6 +19,18 @@
 #include "SensorMesh.h"              // FIRMWARE_VERSION, FIRMWARE_BUILD_DATE
 
 Gateway gateway;
+
+// why the board last restarted, if it wasn't on purpose
+static const char* badRestart() {
+  switch (esp_reset_reason()) {
+    case ESP_RST_PANIC:    return "crash";
+    case ESP_RST_INT_WDT:
+    case ESP_RST_TASK_WDT:
+    case ESP_RST_WDT:      return "crash (stuck)";
+    case ESP_RST_BROWNOUT: return "power dipped, check the cable and supply";
+    default:               return "";
+  }
+}
 
 static void gatewayTask(void* arg) {
   for (;;) {
@@ -65,6 +78,7 @@ String Gateway::statusJson() {
   d["version"] = GATEWAY_VERSION;
   d["meshcore_version"] = FIRMWARE_VERSION;
   d["uptime_s"] = millis() / 1000;
+  d["bad_restart"] = badRestart();
   d["heap"] = ESP.getFreeHeap();
   d["heap_block"] = ESP.getMaxAllocHeap();
   d["default_password"] = defaultPassword();

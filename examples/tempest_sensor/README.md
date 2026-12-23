@@ -51,7 +51,8 @@ Default reply:
   channel name + its 32-hex key), trigger word, reply template, reply region and cooldown.
   `wx` gets every station; `wx <town>` gets only matching ones. Replies wait a random 2–8 s.
   Bots sharing a channel are all checked.
-- **DMs:** `wx`, `weather` or any bot's trigger gets the DM template. Replies always flood,
+- **DMs:** a bot's trigger word gets that bot's template; `wx`/`weather` get the DM template
+  (or the default). Anything else gets a list of trigger words. Replies always flood,
   in the DM's region, so they work beyond one hop. Most apps can't open a chat with a
   sensor; the admin Command Line `wx` also works.
 - **Templates:** your text plus tokens: `{loc} {node} {temp} {tempf} {tempc} {rh} {dew}

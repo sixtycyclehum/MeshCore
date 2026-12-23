@@ -143,12 +143,27 @@ protected:
     const char* text = (const char*) data;
     const char* filter;
     char reply[GW_TEMPLATE_LEN + 32];
-    bool asked = matchTrigger(text, "wx", filter) || matchTrigger(text, "weather", filter);
-    for (int i = 0; i < GW_BOTS && !asked; i++) asked = matchTrigger(text, gateway.bot(i).trigger, filter);
-    if (asked) {
-      gateway.renderTemplate(c.dm_template, reply, sizeof(reply));
+
+    int bot = -1;   // first enabled bot whose trigger matches
+    for (int i = 0; i < GW_BOTS && bot < 0; i++) {
+      if (gateway.bot(i).enabled && matchTrigger(text, gateway.bot(i).trigger, filter)) bot = i;
+    }
+    bool generic = matchTrigger(text, "wx", filter) || matchTrigger(text, "weather", filter);
+
+    if (generic && (c.dm_template[0] || bot < 0)) {
+      gateway.renderTemplate(c.dm_template, reply, sizeof(reply));      // DM template (or default)
+    } else if (bot >= 0) {
+      gateway.renderTemplate(gateway.bot(bot).tmpl, reply, sizeof(reply));   // that bot's reply
     } else {
-      snprintf(reply, sizeof(reply), "%s weather station. Send \"wx\" for current conditions.", gateway.locationName());
+      // help: list the words we answer
+      int n = snprintf(reply, sizeof(reply), "%s weather station. Send: wx", gateway.locationName());
+      for (int i = 0; i < GW_BOTS && n > 0 && n < (int)sizeof(reply) - 20; i++) {
+        const ChannelBot& b = gateway.bot(i);
+        if (!b.enabled || !strcasecmp(b.trigger, "wx") || !strcasecmp(b.trigger, "weather")) continue;
+        bool dup = false;
+        for (int j = 0; j < i; j++) if (gateway.bot(j).enabled && !strcasecmp(gateway.bot(j).trigger, b.trigger)) dup = true;
+        if (!dup) n += snprintf(reply + n, sizeof(reply) - n, ", %s", b.trigger);
+      }
     }
     sendTextToClient(from, reply, 1500);   // flood, after our ACK goes out
     return true;                            // => ACK the sender's message

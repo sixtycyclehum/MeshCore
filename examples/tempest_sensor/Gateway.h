@@ -12,7 +12,7 @@
 #include <CayenneLPP.h>
 
 // Tempest gateway's own version (MeshCore's is FIRMWARE_VERSION). Bump for every release.
-#define GATEWAY_VERSION    "1.1.0"
+#define GATEWAY_VERSION    "1.1.1"
 
 #define GW_MAX_MQTT_MAPS   8
 #define GW_BOTS            4    // channel bots

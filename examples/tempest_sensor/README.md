@@ -21,7 +21,7 @@ Build it yourself: `pio run -e Heltec_v3_tempest_gateway -t upload`
    The set-up page opens by itself; if not, go to http://192.168.4.1.
 2. Pick your Wi-Fi, choose an admin password, **Connect**. The screen shows the new address
    (also http://tempest-gw-xxxx.local).
-3. On that address (login `admin`), under **Mesh node**: radio preset (starts on EU), name,
+3. On that address (login `admin`), under **Mesh node**: radio preset (starts on USA/Canada, 2-byte paths), name (starts as `MyTown.WX`),
    guest password (starts as `wx`, so anyone can read the telemetry). **Pick on map** sets the location.
    Reboot from the Console.
 4. **Tempest:** station elevation (meters). **Weather replies:** location name (starts as `mytown`; it answers `wx` on #wx already).

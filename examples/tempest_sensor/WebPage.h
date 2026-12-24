@@ -80,7 +80,7 @@ footer{font-size:12px;color:var(--mute);text-align:center;margin:8px 0 24px}a{co
 <div><label>Local advert, min</label><input name="advert_interval" type="number" min="0" max="240"></div>
 <div><label>Flood advert, hours</label><input name="flood_advert_interval" type="number" min="0" max="168"></div>
 <div><label>Guest password</label><input name="guest_password" maxlength="15"></div>
-<div><label>Path hash size</label><select name="path_hash_mode"><option value="0">1 byte (default)</option><option value="1">2 bytes</option><option value="2">3 bytes</option></select></div>
+<div><label>Path hash size</label><select name="path_hash_mode"><option value="0">1 byte</option><option value="1">2 bytes (default)</option><option value="2">3 bytes</option></select></div>
 <div><label>New admin password</label><input name="admin_password" type="password" maxlength="15" placeholder="leave blank to keep"></div>
 </div>
 <div class="bar"><button type="submit">Apply mesh settings</button><button type="button" class="ghost" id="adv">Send advert</button><span id="mmsg"></span></div>
@@ -203,7 +203,7 @@ const TIPS={
 'Coding rate':'Set by the preset. Change only if your local mesh uses something different.',
 'TX power':'Transmit power. Higher reaches farther; stay within your legal limit.',
 'Latitude':'Where the node shows on maps. Leave 0 to keep the location private.',
-'Path hash size':'How many bytes each repeater adds to a message\'s path. 1 byte works everywhere. 2 or 3 bytes avoid mix-ups in big meshes, but only use them if your area\'s repeaters support it.',
+'Path hash size':'How many bytes each repeater adds to a message\'s path. New units use 2 bytes, which avoids mix-ups in big meshes. Pick 1 byte if your area\'s repeaters don\'t support 2.',
 'Longitude':'Where the node shows on maps. Leave 0 to keep the location private.',
 'Local advert':'How often to announce itself to nodes in direct range. 0 = off.',
 'Flood advert':'How often to announce itself across the whole mesh. Keep it rare (12 h or more) to save airtime. 0 = off.',

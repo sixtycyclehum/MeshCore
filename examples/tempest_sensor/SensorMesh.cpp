@@ -964,10 +964,12 @@ SensorMesh::SensorMesh(mesh::MainBoard& board, mesh::Radio& radio, mesh::Millise
   StrHelper::strncpy(_prefs.password, ADMIN_PASSWORD, sizeof(_prefs.password));
   // Tempest gateway: anyone can log in as guest with "wx" and read the weather (new installs only)
   StrHelper::strncpy(_prefs.guest_password, "wx", sizeof(_prefs.guest_password));
-  _prefs.freq = LORA_FREQ;
-  _prefs.sf = LORA_SF;
-  _prefs.bw = LORA_BW;
-  _prefs.cr = LORA_CR;
+  // Tempest gateway ships on the USA/Canada preset (MeshCore's shared build defaults are EU)
+  _prefs.freq = 910.525f;
+  _prefs.sf = 7;
+  _prefs.bw = 62.5f;
+  _prefs.cr = 5;
+  _prefs.path_hash_mode = 1;   // 2-byte path hashes
   _prefs.tx_power_dbm = LORA_TX_POWER;
   _prefs.advert_interval = 1;  // default to 2 minutes for NEW installs
   _prefs.flood_advert_interval = 0;   // disabled

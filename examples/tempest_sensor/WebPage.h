@@ -162,7 +162,7 @@ footer{font-size:12px;color:var(--mute);text-align:center;margin:8px 0 24px}a{co
 <p class="mem" id="omem"></p>
 <div id="slots"></div>
 <div class="bar"><button type="submit">Save observer &amp; reboot</button><span id="omsg"></span></div>
-<p class="note">Publishes to <code>meshcore/{IATA}/{PUBLIC_KEY}/packets</code> and <code>…/status</code> (same as meshcoretomqtt), so LetsMesh, MeshMapper and tools like CoreScope read it. Each secure (TLS/WSS) host needs ~40 KB of RAM; if one can't fit it shows a low-memory error.</p>
+<p class="note">Publishes to <code>meshcore/{IATA}/{PUBLIC_KEY}/packets</code> and <code>…/status</code> (same as meshcoretomqtt), so LetsMesh, MeshMapper, RF Lab and tools like CoreScope read it. Each secure (TLS/WSS) host needs ~40 KB of RAM; if one can't fit it shows a low-memory error.</p>
 </section>
 </form>
 <section><h2>Reset</h2>
@@ -225,7 +225,7 @@ const TIPS={
 'Stale after':'Stop reporting Tempest values if no report arrives for this long.',
 'Guests see readings':'Lets guest logins read the weather and MQTT telemetry. Off = admin only.',
 // replies
-'Location name':'Starts each reply, so people can tell stations apart on #wx. Also what "wx <town>" matches.',
+'Location name':'Starts each reply, so people can tell stations apart on #wx. Also what "wx <town>" matches. New units start with mytown: change it.',
 'Weather replies|Temperature':'Used on this page, the screen, replies and telemetry.',
 'Weather replies|Pressure':'Used on this page, the screen, replies and telemetry.',
 'Answer DMs':'Replies to logged-in users who message the node "wx", "weather" or a bot\'s trigger word. Most phone apps can\'t message a sensor, so channel bots reach more people.',
@@ -268,7 +268,7 @@ const TIPS={
 'Packet observer|Port':'Filled in by the preset.',
 'Transport':'WSS and TLS are encrypted and need about 40 KB of memory each. TCP and WS need much less.',
 'WebSocket path':'The part of the address after the host, e.g. /mqtt.',
-'Login':'Token: signed with this node\'s key (LetsMesh, MeshMapper). Password: a normal username and password.',
+'Login':'Token: signed with this node\'s key (LetsMesh, MeshMapper, RF Lab). Password: a normal username and password.',
 'Token audience':'Leave blank (uses the server name).',
 'Packet observer|Username':'Only for password logins.',
 'Packet observer|Password':'Only for password logins.',
@@ -473,7 +473,7 @@ $('#adv').onclick=async()=>{conAdd('c','> advert');conAdd('r',await runCli('adve
 const of=$('#of');let ocfg=null;
 const TR=[['tcp','TCP'],['tls','TLS'],['ws','WebSocket'],['wss','WebSocket + TLS']],AU=[['none','None'],['password','Username / password'],['token','MeshCore token']];
 const opt=(list,v)=>list.map(([k,l])=>`<option value="${k}" ${k==v?'selected':''}>${l}</option>`).join('');
-function slotHtml(s,i){const pre=ocfg.presets.map((p,j)=>`<option value="${j}" ${j==s.preset?'selected':''}>${esc(p.label)}</option>`).join('');
+function slotHtml(s,i){const pre=ocfg.presets.map((p,j)=>p.hidden?'':`<option value="${j}" ${j==s.preset?'selected':''}>${esc(p.label)}</option>`).join('');
  return `<details class="slot" data-i="${i}"><summary><span class="dot" id="od${i}"></span><span class="sn">${i+1}. <span class="snm">${esc(s.name||'Host '+(i+1))}</span></span>
  <span class="sh">${esc(s.host)}</span><span class="st" id="os${i}">${s.enabled?'…':'off'}</span></summary><div class="slotbody"><div class="form">
  <div class="chk"><input type="checkbox" data-k="enabled" id="se${i}" ${s.enabled?'checked':''}><label for="se${i}" style="margin:0;color:var(--ink)">Enabled</label></div>

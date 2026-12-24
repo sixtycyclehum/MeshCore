@@ -303,6 +303,7 @@ void Gateway::setDefaults() {
   memset(&_cfg, 0, sizeof(_cfg));
   _cfg.version = GW_CONFIG_VERSION;
   copyStr(_cfg.tz, sizeof(_cfg.tz), "EST5EDT,M3.2.0,M11.1.0");
+  copyStr(_cfg.location, sizeof(_cfg.location), "mytown");   // placeholder: starts every reply until changed
   _cfg.tempest_enabled = 1;
   _cfg.tempest_channel = 10;
   _cfg.wind_units = WIND_MPH;

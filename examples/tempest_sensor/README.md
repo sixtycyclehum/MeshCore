@@ -24,7 +24,7 @@ Build it yourself: `pio run -e Heltec_v3_tempest_gateway -t upload`
 3. On that address (login `admin`), under **Mesh node**: radio preset (starts on EU), name,
    guest password (starts as `wx`, so anyone can read the telemetry). **Pick on map** sets the location.
    Reboot from the Console.
-4. **Tempest:** station elevation (meters). **Weather replies:** location name (it answers `wx` on #wx already).
+4. **Tempest:** station elevation (meters). **Weather replies:** location name (starts as `mytown`; it answers `wx` on #wx already).
 
 The Tempest hub must be on the same network (UDP 50222). The page shows packets heard.
 If the gateway loses Wi-Fi for 30 s, the hotspot and QR code come back so you can fix it.
@@ -93,13 +93,13 @@ scale and offset. Topics can use `+`/`#`.
 ## Packet observer
 
 Off by default. Makes the node an **observer**: it reports every packet it hears to up to 8 MQTT
-hosts, which is how community maps and analyzers such as LetsMesh and
-[MeshMapper](https://wiki.meshmapper.net/mqtt-main) see your area. It uses the same topics and JSON
+hosts, which is how community maps and analyzers such as LetsMesh,
+[MeshMapper](https://wiki.meshmapper.net/mqtt-main) and [RF Lab](https://www.rflab.io) see your area. It uses the same topics and JSON
 as meshcoretomqtt, so it also works with your own broker or CoreScope.
 
 **Set up** (web page → **Packet observer**):
 1. Tick **Report received packets** and enter your **IATA** code (nearest airport, e.g. `MBS`).
-2. Open a host, pick a preset (**LetsMesh US**, **LetsMesh EU**, **MeshMapper**) and tick **Enabled**.
+2. Open a host, pick a preset (**LetsMesh US**, **MeshMapper**, **RF Lab**) and tick **Enabled**.
    Presets log in with a token signed by the node's key; nothing to sign up for. Owner key and
    email are optional, for LetsMesh.
 3. **Save observer & reboot**. Each host shows a green dot when connected, with packets sent.

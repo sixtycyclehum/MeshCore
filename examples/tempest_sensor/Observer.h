@@ -1,7 +1,7 @@
 #pragma once
 //
 // Packet observer: publishes every received LoRa packet, plus an online/offline
-// status, to up to 8 MQTT hosts (LetsMesh, MeshMapper, your own broker ...).
+// status, to up to 8 MQTT hosts (LetsMesh, MeshMapper, RF Lab, your own broker ...).
 //
 // Message formats and topics follow meshcoretomqtt / meshcore-packet-capture:
 //   meshcore/{IATA}/{PUBLIC_KEY}/packets   and   meshcore/{IATA}/{PUBLIC_KEY}/status
@@ -23,7 +23,8 @@ class NodePrefs;
 
 enum ObsTransport : uint8_t { OBS_TCP = 0, OBS_TLS = 1, OBS_WS = 2, OBS_WSS = 3 };
 enum ObsAuth      : uint8_t { OBS_AUTH_NONE = 0, OBS_AUTH_PASSWORD = 1, OBS_AUTH_TOKEN = 2 };
-enum ObsPreset    : uint8_t { OBS_CUSTOM = 0, OBS_LETSMESH_US = 1, OBS_LETSMESH_EU = 2, OBS_MESHMAPPER = 3, OBS_PRESET_COUNT };
+// ids are saved in settings, so they never move; 2 was LetsMesh EU (retired: such slots become Custom)
+enum ObsPreset    : uint8_t { OBS_CUSTOM = 0, OBS_LETSMESH_US = 1, OBS_RETIRED_2 = 2, OBS_MESHMAPPER = 3, OBS_RFLAB = 4, OBS_PRESET_COUNT };
 
 struct ObsGlobal {
   uint16_t version;

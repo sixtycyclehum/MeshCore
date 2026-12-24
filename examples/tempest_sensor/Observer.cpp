@@ -43,8 +43,9 @@ struct PresetDef { const char* label; const char* host; uint16_t port; uint8_t t
 static const PresetDef PRESETS[OBS_PRESET_COUNT] = {
   { "Custom",       "",                        1883, OBS_TCP, "/mqtt", OBS_AUTH_NONE  },
   { "LetsMesh US",  "mqtt-us-v1.letsmesh.net",  443, OBS_WSS, "/mqtt", OBS_AUTH_TOKEN },
-  { "LetsMesh EU",  "mqtt-eu-v1.letsmesh.net",  443, OBS_WSS, "/mqtt", OBS_AUTH_TOKEN },
+  { NULL,           "mqtt-eu-v1.letsmesh.net",  443, OBS_WSS, "/mqtt", OBS_AUTH_TOKEN },   // retired (LetsMesh EU)
   { "MeshMapper",   "mqtt.meshmapper.cc",       443, OBS_WSS, "/mqtt", OBS_AUTH_TOKEN },   // per wiki.meshmapper.net/mqtt-main
+  { "RF Lab",       "mqtt.rflab.io",            443, OBS_WSS, "/",     OBS_AUTH_TOKEN },   // per rflab.io observer guide / packet-capture preset
 };
 static const char* TRANSPORT_NAMES[] = { "tcp", "tls", "ws", "wss" };
 static const char* AUTH_NAMES[] = { "none", "password", "token" };
@@ -100,7 +101,7 @@ void Observer::unlock() { xSemaphoreGive((SemaphoreHandle_t)_mutex); }
 /* ------------------------------------------------------------------ config */
 
 void Observer::applyPreset(ObsSlot& s, uint8_t preset) {
-  if (preset == OBS_CUSTOM || preset >= OBS_PRESET_COUNT) { s.preset = OBS_CUSTOM; return; }
+  if (preset == OBS_CUSTOM || preset >= OBS_PRESET_COUNT || !PRESETS[preset].label) { s.preset = OBS_CUSTOM; return; }
   const PresetDef& p = PRESETS[preset];
   s.preset = preset;
   copyStr(s.host, sizeof(s.host), p.host);
@@ -122,7 +123,7 @@ void Observer::setDefaults() {
     copyStr(_s[i].path, sizeof(_s[i].path), "/mqtt");
   }
   applyPreset(_s[0], OBS_LETSMESH_US);
-  applyPreset(_s[1], OBS_LETSMESH_EU);
+  applyPreset(_s[1], OBS_RFLAB);
   applyPreset(_s[2], OBS_MESHMAPPER);
 }
 
@@ -557,7 +558,8 @@ String Observer::configJson() {
   JsonArray pa = d["presets"].to<JsonArray>();
   for (int p = 0; p < OBS_PRESET_COUNT; p++) {
     JsonObject o = pa.add<JsonObject>();
-    o["label"] = PRESETS[p].label;
+    o["label"] = PRESETS[p].label ? PRESETS[p].label : "";
+    if (!PRESETS[p].label) o["hidden"] = true;   // retired: kept so ids don't shift
     o["host"] = PRESETS[p].host;
     o["port"] = PRESETS[p].port;
     o["transport"] = TRANSPORT_NAMES[PRESETS[p].transport];

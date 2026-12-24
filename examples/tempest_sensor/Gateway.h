@@ -12,7 +12,7 @@
 #include <CayenneLPP.h>
 
 // Tempest gateway's own version (MeshCore's is FIRMWARE_VERSION). Bump for every release.
-#define GATEWAY_VERSION    "1.3.0"
+#define GATEWAY_VERSION    "1.4.0"
 
 #define GW_MAX_MQTT_MAPS   8
 #define GW_BOTS            4    // channel bots
@@ -209,6 +209,25 @@ public:
   uint8_t takeFactoryReset() { uint8_t r = _reset_req; _reset_req = 0; return r; }
   void eraseSettings();   // clear gateway + observer settings (NVS)
 
+  // ---- first-time set-up: hotspot + captive portal + OLED set-up screens
+  enum SetupState : uint8_t { SU_IDLE, SU_CONNECTING, SU_OK, SU_FAIL };
+  bool inSetup() const;                          // hotspot up and not on Wi-Fi
+  bool wifiConfigured() const { return _cfg.wifi_ssid[0] != 0; }
+  bool wifiConnected() const;
+  const char* apName() const { return _ap_name; }
+  const char* hostName() const { return _host_name; }   // mDNS name, without ".local"
+  bool apOpen() const;                           // hotspot has no password (admin password under 8 chars)
+  bool adminIsDefault() const;                   // admin password is still the stock "password"
+  int  apClients() const;                        // phones joined to the hotspot
+  const char* wifiSsid() const { return _cfg.wifi_ssid; }
+  uint8_t setupState() const { return _su_state; }
+  const char* setupTrySsid() const { return _su_ssid; }
+  uint32_t setupOkAt() const { return _su_ok_at; }     // millis() of the last portal connect (0 = never)
+  String setupInfoJson();
+  String setupScanJson(bool refresh);
+  bool   setupConnect(const char* body, String& err);   // from the portal: try new Wi-Fi without a reboot
+  String setupStatusJson();
+
 private:
   void loadConfig();
   void saveConfig();
@@ -255,6 +274,26 @@ private:
   uint32_t      _next_mqtt_attempt;
   uint32_t      _ap_started_at;     // millis() Wi-Fi came up (0 = down)
   char          _ap_name[32];
+  char          _host_name[32];
+  // set-up portal
+  volatile bool    _su_pending = false;
+  volatile uint8_t _su_state = SU_IDLE;
+  char             _su_ssid[33] = "";
+  char             _su_pass[65] = "";
+  uint32_t         _su_started = 0;
+  volatile uint32_t _su_ok_at = 0;
+  volatile bool    _scan_req = false;
+  volatile bool    _scanning = false;
+  struct ScanEntry { char ssid[33]; int8_t rssi; bool open; };
+  ScanEntry        _scan[16];
+  int              _scan_n = -1;          // -1 = never scanned
+  bool             _dns_on = false;
+  bool             _mdns_on = false;
+  bool             _sta_paused = false;   // old network's retries paused while a phone uses the hotspot
+  uint32_t         _no_clients_since = 0;
+  void setupLoop();
+  void startAp();
+  void stopAp();
 };
 
 extern Gateway gateway;

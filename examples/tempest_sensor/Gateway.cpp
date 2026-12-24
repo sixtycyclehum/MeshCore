@@ -8,6 +8,8 @@
 #include <AsyncTCP.h>
 #include <ESPAsyncWebServer.h>
 #include <AsyncElegantOTA.h>
+#include <DNSServer.h>
+#include <ESPmDNS.h>
 #include <time.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/semphr.h>
@@ -16,6 +18,7 @@
 #include "SensorMesh.h"               // FIRMWARE_VERSION, FIRMWARE_BUILD_DATE
 
 #include "WebPage.h"
+#include "SetupPage.h"
 #include "Observer.h"
 
 #define TEMPEST_UDP_PORT      50222
@@ -178,6 +181,7 @@ void Gateway::begin(NodePrefs* prefs) {
   uint8_t m4, m5;
   macTail(m4, m5);
   snprintf(_ap_name, sizeof(_ap_name), "Tempest-GW-%02X%02X", m4, m5);
+  snprintf(_host_name, sizeof(_host_name), "tempest-gw-%02x%02x", m4, m5);
 
   loadConfig();
   setenv("TZ", _cfg.tz, 1);
@@ -659,22 +663,15 @@ void Gateway::wifiLoop() {
       ntp_started = true;
     }
     if (_ap_started_at == 0) _ap_started_at = now;     // "connected since"
-    if (_ap_active && now - _ap_started_at > AP_LINGER_MS) {   // let set-up AP linger a bit, then drop it
-      WiFi.softAPdisconnect(true);
-      WiFi.mode(WIFI_STA);
-      _ap_active = false;
-    }
+    if (_ap_active && now - _ap_started_at > AP_LINGER_MS) stopAp();   // let set-up AP linger a bit, then drop it
+    if (!_mdns_on && MDNS.begin(_host_name)) { MDNS.addService("http", "tcp", 80); _mdns_on = true; }   // http://tempest-gw-xxxx.local
   } else {
     _ap_started_at = 0;
     if (_wifi_down_since == 0) _wifi_down_since = now;
     bool want_ap = _cfg.wifi_ssid[0] == 0 || (now - _wifi_down_since > AP_FALLBACK_MS);
-    if (want_ap && !_ap_active) {
-      WiFi.mode(_cfg.wifi_ssid[0] ? WIFI_AP_STA : WIFI_AP);
-      const char* pw = strlen(adminPassword()) >= 8 ? adminPassword() : NULL;
-      WiFi.softAP(_ap_name, pw);
-      _ap_active = true;
-    }
+    if (want_ap && !_ap_active) startAp();
   }
+  setupLoop();
 
   // NTP: hand the time to the mesh clock periodically
   if (ntp_started && (int32_t)(now - next_ntp_push) >= 0) {
@@ -1399,6 +1396,183 @@ bool Gateway::applyMeshJson(const char* body, size_t len, String& ids_json, Stri
   return true;
 }
 
+/* ------------------------------------------------------------------ set-up mode */
+
+static DNSServer dns;
+
+void Gateway::startAp() {
+  WiFi.mode(_cfg.wifi_ssid[0] ? WIFI_AP_STA : WIFI_AP);
+  WiFi.softAP(_ap_name, apOpen() ? NULL : adminPassword());   // 192.168.4.1
+  _ap_active = true;
+  // captive portal: every name resolves to us, so phones pop up the set-up page by themselves
+  dns.setErrorReplyCode(DNSReplyCode::NoError);
+  _dns_on = dns.start(53, "*", WiFi.softAPIP());
+  if (_scan_n < 0) _scan_req = true;   // have the network list ready before anyone asks
+}
+
+void Gateway::stopAp() {
+  if (_dns_on) { dns.stop(); _dns_on = false; }
+  WiFi.softAPdisconnect(true);
+  WiFi.mode(WIFI_STA);
+  _ap_active = false;
+}
+
+bool Gateway::wifiConnected() const { return WiFi.status() == WL_CONNECTED; }
+bool Gateway::inSetup() const { return _ap_active && WiFi.status() != WL_CONNECTED; }
+bool Gateway::apOpen() const { return strlen(adminPassword()) < 8; }
+bool Gateway::adminIsDefault() const { return strcmp(adminPassword(), "password") == 0; }
+int  Gateway::apClients() const { return _ap_active ? WiFi.softAPgetStationNum() : 0; }
+
+// network task: captive DNS, Wi-Fi scans and portal connect attempts
+void Gateway::setupLoop() {
+  uint32_t now = millis();
+  if (_dns_on) dns.processNextRequest();
+
+  // scan (async, so the hotspot keeps running)
+  if (_scan_req && !_scanning && _su_state != SU_CONNECTING) {
+    _scan_req = false;
+    if (WiFi.scanNetworks(true, false) == WIFI_SCAN_RUNNING) _scanning = true;
+  }
+  if (_scanning) {
+    int n = WiFi.scanComplete();
+    if (n != WIFI_SCAN_RUNNING) {
+      _scanning = false;
+      lock();
+      _scan_n = 0;
+      for (int i = 0; i < n && _scan_n < 16; i++) {
+        String s = WiFi.SSID(i);
+        if (s.length() == 0 || s.length() > 32 || s == _ap_name) continue;
+        int dup = -1;   // keep the strongest of each name (mesh/extenders repeat names)
+        for (int j = 0; j < _scan_n; j++) if (s == _scan[j].ssid) { dup = j; break; }
+        if (dup >= 0) { if (WiFi.RSSI(i) > _scan[dup].rssi) _scan[dup].rssi = WiFi.RSSI(i); continue; }
+        ScanEntry& e = _scan[_scan_n++];
+        strlcpy(e.ssid, s.c_str(), sizeof(e.ssid));
+        e.rssi = WiFi.RSSI(i);
+        e.open = WiFi.encryptionType(i) == WIFI_AUTH_OPEN;
+      }
+      unlock();
+      WiFi.scanDelete();
+    }
+  }
+
+  // Retrying a missing network makes the radio hop channels and knocks phones off the hotspot.
+  // While someone is on it, stop retrying; pick it back up a minute after they leave.
+  if (_ap_active && _cfg.wifi_ssid[0] && WiFi.status() != WL_CONNECTED && _su_state != SU_CONNECTING && !_su_pending) {
+    int clients = WiFi.softAPgetStationNum();
+    if (clients > 0) {
+      _no_clients_since = 0;
+      if (!_sta_paused) { WiFi.setAutoReconnect(false); WiFi.disconnect(false, false); _sta_paused = true; }
+    } else if (_sta_paused) {
+      if (_no_clients_since == 0) _no_clients_since = now;
+      if (now - _no_clients_since > 60000UL) {
+        _sta_paused = false;
+        WiFi.setAutoReconnect(true);
+        WiFi.begin(_cfg.wifi_ssid, _cfg.wifi_pass);
+      }
+    }
+  }
+
+  // portal connect: try the new network alongside the hotspot; keep it only if it works
+  if (_su_pending && !_scanning) {
+    _su_pending = false;
+    WiFi.mode(_ap_active ? WIFI_AP_STA : WIFI_STA);
+    WiFi.disconnect(false, false);
+    WiFi.begin(_su_ssid, _su_pass);
+    _sta_paused = false;
+    _su_started = now;
+    _su_state = SU_CONNECTING;
+  }
+  if (_su_state == SU_CONNECTING && !_su_pending) {
+    wl_status_t st = WiFi.status();
+    bool gave_up = now - _su_started > 25000UL ||
+                   ((st == WL_CONNECT_FAILED || st == WL_NO_SSID_AVAIL) && now - _su_started > 6000UL);
+    if (st == WL_CONNECTED) {
+      lock();
+      copyStr(_cfg.wifi_ssid, sizeof(_cfg.wifi_ssid), _su_ssid);
+      copyStr(_cfg.wifi_pass, sizeof(_cfg.wifi_pass), _su_pass);
+      saveConfig();
+      unlock();
+      WiFi.setAutoReconnect(true);
+      _su_ok_at = now ? now : 1;
+      _su_state = SU_OK;
+    } else if (gave_up) {
+      WiFi.disconnect(false, false);
+      if (_cfg.wifi_ssid[0]) {         // back to the old network: now, or once the phone leaves the hotspot
+        if (_ap_active && WiFi.softAPgetStationNum() > 0) { _sta_paused = true; _no_clients_since = 0; }
+        else WiFi.begin(_cfg.wifi_ssid, _cfg.wifi_pass);
+      }
+      _su_state = SU_FAIL;
+    }
+  }
+}
+
+String Gateway::setupInfoJson() {
+  JsonDocument d;
+  d["node"] = nodeName();
+  d["version"] = GATEWAY_VERSION;
+  d["ap"] = _ap_name;
+  d["host"] = _host_name;
+  d["ssid"] = _cfg.wifi_ssid;
+  d["connected"] = WiFi.status() == WL_CONNECTED;
+  d["need_admin"] = !adminIsDefault() && adminPassword()[0];   // stock password: no need to ask for it
+  d["admin_default"] = adminIsDefault();
+  d["tz"] = _cfg.tz;
+  String out; serializeJson(d, out); return out;
+}
+
+String Gateway::setupScanJson(bool refresh) {
+  JsonDocument d;
+  lock();
+  if ((refresh || _scan_n < 0) && !_scanning) _scan_req = true;   // the old list shows meanwhile
+  d["scanning"] = _scanning || _scan_req;
+  JsonArray a = d["nets"].to<JsonArray>();
+  for (int i = 0; i < (_scan_n < 0 ? 0 : _scan_n); i++) {
+    JsonObject o = a.add<JsonObject>();
+    o["ssid"] = _scan[i].ssid; o["rssi"] = _scan[i].rssi; o["open"] = _scan[i].open;
+  }
+  unlock();
+  String out; serializeJson(d, out); return out;
+}
+
+bool Gateway::setupConnect(const char* body, String& err) {
+  JsonDocument d;
+  if (!body || deserializeJson(d, body)) { err = "Bad request"; return false; }
+  if (_su_state == SU_CONNECTING || _su_pending) { err = "Already connecting"; return false; }
+  // a changed admin password protects the portal too
+  if (!adminIsDefault() && adminPassword()[0] && strcmp(d["admin"] | "", adminPassword()) != 0) {
+    err = "Wrong admin password"; return false;
+  }
+  const char* ssid = d["ssid"] | "";
+  const char* pass = d["pass"] | "";
+  if (!ssid[0] || strlen(ssid) > 32) { err = "Pick a network"; return false; }
+  if (strlen(pass) > 63 || (pass[0] && strlen(pass) < 8)) { err = "Wi-Fi passwords are 8 to 63 characters"; return false; }
+  const char* na = d["new_admin"] | "";
+  if (na[0]) {
+    if (strlen(na) < 8 || strlen(na) > 15 || strchr(na, ' ')) { err = "Admin password: 8 to 15 characters, no spaces"; return false; }
+    char cmd[40]; snprintf(cmd, sizeof(cmd), "password %s", na);
+    enqueueCli(cmd);   // mesh loop applies and saves it
+  }
+  const char* tz = d["tz"] | "";
+  lock();
+  if (tz[0] && strlen(tz) < sizeof(_cfg.tz)) { copyStr(_cfg.tz, sizeof(_cfg.tz), tz); setenv("TZ", _cfg.tz, 1); tzset(); }
+  copyStr(_su_ssid, sizeof(_su_ssid), ssid);
+  copyStr(_su_pass, sizeof(_su_pass), pass);
+  unlock();
+  _su_state = SU_CONNECTING;   // report "connecting" right away; the network task starts it
+  _su_started = millis();
+  _su_pending = true;
+  return true;
+}
+
+String Gateway::setupStatusJson() {
+  JsonDocument d;
+  static const char* NAMES[] = { "idle", "connecting", "ok", "fail" };
+  d["state"] = NAMES[_su_state];
+  d["ssid"] = _su_ssid;
+  if (_su_state == SU_OK) { d["ip"] = WiFi.localIP().toString(); d["host"] = String(_host_name) + ".local"; }
+  String out; serializeJson(d, out); return out;
+}
+
 /* ------------------------------------------------------------------ OLED */
 
 void Gateway::displayLines(char* wifi, char* ip, char* wx, size_t sz) {
@@ -1446,7 +1620,26 @@ static bool checkAuth(AsyncWebServerRequest* req) {
 void Gateway::startWeb() {
   web = new AsyncWebServer(80);
 
+  // ---- set-up portal (no browser login: captive sheets on phones can't show one)
+  web->on("/setup", HTTP_GET, [](AsyncWebServerRequest* req) {
+    AsyncWebServerResponse* r = req->beginResponse(200, "text/html", (const uint8_t*)SETUP_PAGE_HTML, strlen_P(SETUP_PAGE_HTML));
+    r->addHeader("Cache-Control", "no-store");
+    req->send(r);
+  });
+  web->on("/api/setup/info", HTTP_GET, [](AsyncWebServerRequest* req) { req->send(200, "application/json", gateway.setupInfoJson()); });
+  web->on("/api/setup/scan", HTTP_GET, [](AsyncWebServerRequest* req) { req->send(200, "application/json", gateway.setupScanJson(req->hasParam("refresh"))); });
+  web->on("/api/setup/status", HTTP_GET, [](AsyncWebServerRequest* req) { req->send(200, "application/json", gateway.setupStatusJson()); });
+  web->on("/api/setup/connect", HTTP_POST,
+    [](AsyncWebServerRequest* req) {
+      String err;
+      if (gateway.setupConnect((const char*)req->_tempObject, err)) req->send(200, "application/json", "{\"ok\":true}");
+      else { JsonDocument d; d["ok"] = false; d["error"] = err; String o; serializeJson(d, o); req->send(400, "application/json", o); }
+    },
+    nullptr, collectBody);
+
   web->on("/", HTTP_GET, [](AsyncWebServerRequest* req) {
+    // brand-new unit on its hotspot: start with the friendly set-up page ("/?full" skips it)
+    if (!gateway.wifiConfigured() && !req->hasParam("full")) { req->redirect("/setup"); return; }
     if (!checkAuth(req)) return;
     // stream straight from flash: send(const char*) would copy the whole ~30 KB page into
     // one RAM block, which fails once TLS sessions have fragmented the heap
@@ -1592,6 +1785,17 @@ void Gateway::startWeb() {
   AsyncElegantOTA.setID(nodeName());
   AsyncElegantOTA.begin(web, "admin", adminPassword());
 
-  web->onNotFound([](AsyncWebServerRequest* req) { req->send(404, "text/plain", "Not found"); });
+  web->onNotFound([](AsyncWebServerRequest* req) {
+    // captive portal: phones probe some outside address; on the hotspot, send them to the set-up page
+    if (WiFi.getMode() & WIFI_MODE_AP) {
+      String host = req->host();
+      if (host.length() && host != WiFi.softAPIP().toString() && host != WiFi.localIP().toString() &&
+          !host.startsWith(gateway.hostName())) {
+        req->redirect("http://192.168.4.1/setup");
+        return;
+      }
+    }
+    req->send(404, "text/plain", "Not found");
+  });
   web->begin();
 }

@@ -17,14 +17,16 @@ Build it yourself: `pio run -e Heltec_v3_tempest_gateway -t upload`
 
 ## Setup
 
-1. Join Wi-Fi `Tempest-GW-XXXX` (password `password`) → http://192.168.4.1, login `admin` / `password`.
-2. **Wi-Fi:** your network, time zone → Save.
-3. On the IP shown on the screen, under **Mesh node**: radio preset (starts on EU), name, new admin
-   password, optional guest password. **Pick on map** sets the location (needs internet on your
-   computer or phone). Reboot from the Console.
+1. Scan the QR code on the screen with your phone (or join `Tempest-GW-XXXX`, password `password`).
+   The set-up page opens by itself; if not, go to http://192.168.4.1.
+2. Pick your Wi-Fi, choose an admin password, **Connect**. The screen shows the new address
+   (also http://tempest-gw-xxxx.local).
+3. On that address (login `admin`), under **Mesh node**: radio preset (starts on EU), name,
+   optional guest password. **Pick on map** sets the location. Reboot from the Console.
 4. **Tempest:** station elevation (meters). **Weather replies:** location name.
 
 The Tempest hub must be on the same network (UDP 50222). The page shows packets heard.
+If the gateway loses Wi-Fi for 30 s, the hotspot and QR code come back so you can fix it.
 Every setting has a **?** tip; anything not listed above can stay as is.
 
 ## Telemetry

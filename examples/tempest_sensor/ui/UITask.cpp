@@ -13,6 +13,10 @@
 #define BOOT_SCREEN_MILLIS   4000   // 4 seconds
 #define POWEROFF_DELAY       3000
 #define FULL_CONTRAST        0xCF   // SSD1306 power-on default
+#define SETUP_PAGE_MILLIS    7000             // QR <-> manual instructions
+#define SETUP_DIM_MILLIS     (10UL * 60000)   // then dim
+#define SETUP_SAVER_MILLIS   (30UL * 60000)   // then a small moving reminder (burn-in)
+#define JOINED_MILLIS        (3UL * 60000)    // "connected" screen with the new address
 
 // 'meshcore', 128x13px
 static const uint8_t meshcore_logo [] PROGMEM = {
@@ -73,6 +77,161 @@ void UITask::startCycle() {
   _next_refresh = 0;   // redraw now
 }
 
+/* ---------------------------------------------------------------- set-up screens */
+
+void UITask::enterSetup() {
+  _display->turnOn();
+  setContrast(FULL_CONTRAST);
+  _phase = PH_SETUP;
+  _setup_activity = millis();
+  _setup_page_at = millis() + SETUP_PAGE_MILLIS;
+  _setup_page = 0;
+  _setup_dim = false;
+  _next_refresh = 0;
+}
+
+// standard Wi-Fi join code; the stock password goes in, a chosen one doesn't (phone asks for it)
+static void qrEscape(char* out, size_t sz, const char* in) {
+  size_t o = 0;
+  for (; *in && o + 2 < sz; in++) {
+    if (strchr("\\;,:\"", *in)) out[o++] = '\\';
+    out[o++] = *in;
+  }
+  out[o] = 0;
+}
+
+bool UITask::buildQr() {
+  char ssid[40], text[80];
+  qrEscape(ssid, sizeof(ssid), gateway.apName());
+  if (gateway.apOpen()) snprintf(text, sizeof(text), "WIFI:T:nopass;S:%s;;", ssid);
+  else if (gateway.adminIsDefault()) snprintf(text, sizeof(text), "WIFI:T:WPA;S:%s;P:password;;", ssid);
+  else snprintf(text, sizeof(text), "WIFI:T:WPA;S:%s;;", ssid);
+  if (strcmp(text, _qr_text) == 0) return _qr[0] != 0;
+  strcpy(_qr_text, text);
+  uint8_t tmp[sizeof(_qr)];
+  // version 3 at most: 29 modules, drawn 2 px each = 58 px on the 64 px tall screen
+  if (!qrcodegen_encodeText(text, tmp, _qr, qrcodegen_Ecc_LOW, 1, 3, qrcodegen_Mask_AUTO, true)) { _qr[0] = 0; return false; }
+  return true;
+}
+
+void UITask::titleBar(const char* text) {
+  _display->setColor(UIColor::primary_txt);
+  _display->fillRect(0, 0, _display->width(), 11);
+  _display->setColor(UIColor::window_bkg);
+  _display->setTextSize(1);
+  _display->drawTextCentered(_display->width() / 2, 2, text);
+  _display->setColor(UIColor::primary_txt);
+}
+
+void UITask::pageDots(int n, int cur, int x, int y) {   // x = right edge
+  for (int i = 0; i < n; i++) {
+    int px = x - (n - i) * 7 + 2;
+    if (i == cur) _display->fillRect(px, y, 4, 4);
+    else _display->drawRect(px, y, 4, 4);
+  }
+}
+
+void UITask::renderSetupQr(bool lost) {
+  // dark modules on a lit square: right way round for every phone camera
+  _display->setColor(UIColor::primary_txt);
+  _display->fillRect(0, 0, 64, 64);
+  if (buildQr()) {
+    int n = qrcodegen_getSize(_qr), scale = n * 2 <= 60 ? 2 : 1;
+    int off = (64 - n * scale) / 2;
+    _display->setColor(UIColor::window_bkg);
+    for (int y = 0; y < n; y++)
+      for (int x = 0; x < n; x++)
+        if (qrcodegen_getModule(_qr, x, y)) _display->fillRect(off + x * scale, off + y * scale, scale, scale);
+  }
+  _display->setColor(UIColor::primary_txt);
+  _display->setTextSize(1);
+  static const char* fresh[] = { "Scan with", "your phone", "camera to", "set up" };
+  static const char* again[] = { "No Wi-Fi.", "Scan with", "your phone", "to fix" };
+  const char** l = lost ? again : fresh;
+  for (int i = 0; i < 4; i++) { _display->setCursor(67, 4 + i * 11); _display->print(l[i]); }
+  pageDots(2, 0, _display->width(), 56);
+}
+
+void UITask::renderSetupManual(bool lost) {
+  char tmp[32];
+  titleBar(lost ? "WI-FI NOT CONNECTED" : "WI-FI SETUP");
+  _display->setTextSize(1);
+  snprintf(tmp, sizeof(tmp), "Join %s", gateway.apName());
+  _display->setCursor(0, 15); _display->print(tmp);
+  if (gateway.apOpen()) strcpy(tmp, "(no password)");
+  else if (gateway.adminIsDefault()) strcpy(tmp, "Password  password");
+  else strcpy(tmp, "Password = admin pw");
+  _display->setCursor(0, 26); _display->print(tmp);
+  _display->setCursor(0, 37); _display->print("Open  192.168.4.1");
+  _display->setCursor(0, 48); _display->print(gateway.adminIsDefault() ? "Login admin/password" : "Login admin + yours");
+  pageDots(2, 1, _display->width(), 59);
+}
+
+void UITask::renderSetupPhone() {
+  char tmp[32];
+  bool failed = gateway.setupState() == Gateway::SU_FAIL;
+  titleBar(failed ? "TRY AGAIN" : "PHONE CONNECTED");
+  _display->setTextSize(1);
+  if (failed) {
+    snprintf(tmp, sizeof(tmp), "%.21s", gateway.setupTrySsid());
+    _display->drawTextCentered(_display->width() / 2, 16, "Couldn't join");
+    _display->drawTextCentered(_display->width() / 2, 27, tmp);
+    _display->drawTextCentered(_display->width() / 2, 38, "Check the password.");
+  } else {
+    _display->drawTextCentered(_display->width() / 2, 16, "Finish on your phone.");
+    _display->drawTextCentered(_display->width() / 2, 30, "No page? Open");
+    _display->drawTextCentered(_display->width() / 2, 41, "192.168.4.1");
+  }
+  _display->drawTextCentered(_display->width() / 2, 54, gateway.adminIsDefault() ? "Login admin/password" : "Login admin + yours");
+}
+
+void UITask::renderConnecting() {
+  char tmp[32];
+  titleBar("CONNECTING");
+  _display->setTextSize(1);
+  snprintf(tmp, sizeof(tmp), "%.21s", gateway.setupTrySsid());
+  _display->drawTextCentered(_display->width() / 2, 22, tmp);
+  // sliding block under the name
+  int w = _display->width() - 24, pos = (millis() / 60) % (w * 2);
+  if (pos > w) pos = w * 2 - pos;
+  _display->drawRect(12, 40, w, 6);
+  _display->fillRect(12 + (pos * (w - 16)) / w, 40, 16, 6);
+}
+
+void UITask::renderJoined() {
+  char wifi[40], ip[40], wx[40], host[40];
+  gateway.displayLines(wifi, ip, wx, sizeof(ip));   // we only need the address
+  titleBar("CONNECTED!");
+  _display->setTextSize(1);
+  snprintf(host, sizeof(host), "%.21s", gateway.wifiSsid());
+  _display->drawTextCentered(_display->width() / 2, 15, host);
+  int w = _display->getTextWidth(ip) + 12;   // the address, framed
+  _display->drawRect((_display->width() - w) / 2, 27, w, 15);
+  _display->drawTextCentered(_display->width() / 2, 31, ip);
+  snprintf(host, sizeof(host), "%s.local", gateway.hostName());
+  _display->drawTextCentered(_display->width() / 2, 53, host);
+}
+
+void UITask::renderSaver() {
+  // small reminder that hops around every few seconds
+  unsigned long slot = millis() / 5000;
+  int x = (slot * 37) % 40, y = (slot * 23) % 46;
+  _display->setTextSize(1);
+  _display->setCursor(x, y);      _display->print("Wi-Fi setup");
+  _display->setCursor(x, y + 10); _display->print("press PRG");
+}
+
+void UITask::renderSetup() {
+  unsigned long idle = millis() - _setup_activity;
+  if (gateway.setupState() == Gateway::SU_CONNECTING) renderConnecting();
+  else if (_ap_clients > 0) renderSetupPhone();
+  else if (idle >= SETUP_SAVER_MILLIS) renderSaver();
+  else if (_setup_page == 0) renderSetupQr(gateway.wifiConfigured());
+  else renderSetupManual(gateway.wifiConfigured());
+}
+
+/* ---------------------------------------------------------------- normal screens */
+
 void UITask::renderInfo() {
   char tmp[40], l_wifi[40], l_ip[40], l_wx[40];
   gateway.displayLines(l_wifi, l_ip, l_wx, 22);   // 21 chars fit across the 128px screen
@@ -99,13 +258,16 @@ void UITask::renderWeather() {
   int n = gateway.weatherPages(pages, 8);
   _display->setColor(UIColor::primary_txt);
 
-  if (n == 0) {
+  if (n == 0) {   // say what we're actually waiting for
+    bool wifi = gateway.wifiConnected(), tempest = gateway.config().tempest_enabled;
+    char sub[32];
+    if (!wifi) snprintf(sub, sizeof(sub), "%.21s", gateway.wifiSsid());
     _display->setTextSize(1);
-    _display->drawTextCentered(_display->width() / 2, 8, gateway.locationName());
+    _display->drawTextCentered(_display->width() / 2, 8, wifi ? gateway.locationName() : "Wi-Fi");
     _display->setTextSize(2);
-    _display->drawTextCentered(_display->width() / 2, 26, "Waiting");
+    _display->drawTextCentered(_display->width() / 2, 26, !wifi ? "Joining" : tempest ? "Waiting" : "Tempest");
     _display->setTextSize(1);
-    _display->drawTextCentered(_display->width() / 2, 52, "for Tempest data");
+    _display->drawTextCentered(_display->width() / 2, 52, !wifi ? sub : tempest ? "for Tempest data" : "is turned off");
     return;
   }
   const OledPage& p = pages[_page % n];
@@ -143,6 +305,10 @@ long UITask::renderCurrScreen() {
     _display->drawTextCentered(_display->width() / 2, 22, "Tempest GW v" GATEWAY_VERSION);
     _display->drawTextCentered(_display->width() / 2, 35, _version_info);
     _display->drawTextCentered(_display->width() / 2, 48, observer.enabled() ? "PRG = pause observer" : _role_label);
+  } else if (_phase == PH_SETUP) {
+    renderSetup();
+  } else if (_phase == PH_JOINED) {
+    renderJoined();
   } else if (_phase == PH_INFO) {
     renderInfo();
   } else {
@@ -159,7 +325,15 @@ void UITask::loop() {
   int ev = user_btn.check();
   if (ev == BUTTON_EVENT_CLICK) {
     if (_phase == PH_BOOT && observer.enabled()) observer.pauseThisBoot();   // rescue: skip observer this boot
-    startCycle();                       // single press: start over at the info page
+    if (_phase == PH_SETUP) {           // set-up: wake up / next page
+      _display->turnOn();
+      if (now - _setup_activity < SETUP_DIM_MILLIS) _setup_page ^= 1;
+      _setup_activity = now;
+      _setup_page_at = now + SETUP_PAGE_MILLIS;
+      _next_refresh = 0;
+    } else {
+      startCycle();                     // single press: start over at the info page
+    }
   } else if (ev == BUTTON_EVENT_LONG_PRESS) {
     _display->turnOn();
     setContrast(FULL_CONTRAST);
@@ -167,6 +341,43 @@ void UITask::loop() {
     _powering_off_at = now + POWEROFF_DELAY;
   }
 #endif
+
+  // set-up mode takes over the screen until Wi-Fi works
+  if (_powering_off_at == 0 && _phase != PH_BOOT) {
+    if (now - _clients_checked > 1000) {
+      _clients_checked = now;
+      int cl = gateway.apClients();
+      if (cl > _ap_clients) _setup_activity = now;   // someone joined: wake up
+      if (cl != _ap_clients) _next_refresh = 0;
+      _ap_clients = cl;
+    }
+    bool setup = gateway.inSetup() || gateway.setupState() == Gateway::SU_CONNECTING;
+    if (setup && _phase != PH_SETUP) {
+      enterSetup();
+    } else if (!setup && _phase == PH_SETUP) {
+      uint32_t ok = gateway.setupOkAt();
+      if (ok && now - ok < 15000) {     // just set up from a phone: show off the new address
+        _display->turnOn();
+        setContrast(FULL_CONTRAST);
+        _phase = PH_JOINED;
+        _phase_start = now;
+        _next_refresh = 0;
+      } else {
+        startCycle();
+      }
+    } else if (_phase == PH_SETUP) {
+      unsigned long idle = now - _setup_activity;
+      bool dim = idle >= SETUP_DIM_MILLIS;
+      if (dim != _setup_dim) { _setup_dim = dim; setContrast(dim ? c.oled_dim : FULL_CONTRAST); _next_refresh = 0; }
+      if (!dim && (long)(now - _setup_page_at) >= 0) {
+        _setup_page ^= 1;
+        _setup_page_at = now + SETUP_PAGE_MILLIS;
+        _next_refresh = 0;
+      }
+    } else if (_phase == PH_JOINED && now - _phase_start >= JOINED_MILLIS) {
+      startCycle();
+    }
+  }
 
   // screen state machine
   if (_powering_off_at == 0) {

@@ -167,7 +167,7 @@ footer{font-size:12px;color:var(--mute);text-align:center;margin:8px 0 24px}a{co
 </form>
 <section><h2>Reset</h2>
 <div class="bar" style="margin-top:0"><button type="button" class="ghost" id="rsg">Reset gateway settings</button><button type="button" class="ghost" id="rsa" style="color:var(--bad);border-color:var(--bad)">Factory reset everything</button><span id="rsmsg"></span></div>
-<p class="note"><b>Gateway settings</b>: Wi-Fi, Tempest, MQTT, bots, observer, screen. Keeps the node's identity, contacts and passwords. <b>Everything</b>: also the mesh side, so the node gets a new identity, name, radio settings and admin password (<code>password</code>), like a fresh install. Either way it reboots into the <code>Tempest-GW-XXXX</code> set-up hotspot.</p></section>
+<p class="note"><b>Gateway settings</b>: Wi-Fi, Tempest, MQTT, bots, observer, screen. Keeps the node's identity, contacts and passwords. <b>Everything</b>: also the mesh side, so the node gets a new identity, name, radio settings, admin password (<code>password</code>) and guest password (<code>wx</code>), like a fresh install. Either way it reboots into the <code>Tempest-GW-XXXX</code> set-up hotspot.</p></section>
 <footer><span id="ver">Tempest gateway</span> · Firmware update: <a href="/update">/update</a> · login <code>admin</code> / node admin password</footer>
 <div id="mapdlg" style="display:none;position:fixed;inset:0;z-index:40;background:rgba(0,0,0,.5);align-items:center;justify-content:center;padding:12px">
 <div style="background:var(--card);border-radius:10px;width:min(900px,100%);max-height:100%;display:flex;flex-direction:column;overflow:hidden">
@@ -207,7 +207,7 @@ const TIPS={
 'Longitude':'Where the node shows on maps. Leave 0 to keep the location private.',
 'Local advert':'How often to announce itself to nodes in direct range. 0 = off.',
 'Flood advert':'How often to announce itself across the whole mesh. Keep it rare (12 h or more) to save airtime. 0 = off.',
-'Guest password':'Lets anyone with it log in and read the weather telemetry. Blank = no guest logins.',
+'Guest password':'Lets anyone with it log in and read the weather telemetry. New units start with wx. Blank = no guest logins.',
 'New admin password':'For this page and full admin over the mesh. Blank keeps the current one. Also the set-up hotspot password if 8+ characters.',
 // wi-fi & time
 'Network name':'Your Wi-Fi network. 2.4 GHz only.',

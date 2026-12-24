@@ -962,6 +962,8 @@ SensorMesh::SensorMesh(mesh::MainBoard& board, mesh::Radio& radio, mesh::Millise
   _prefs.node_lat = ADVERT_LAT;
   _prefs.node_lon = ADVERT_LON;
   StrHelper::strncpy(_prefs.password, ADMIN_PASSWORD, sizeof(_prefs.password));
+  // Tempest gateway: anyone can log in as guest with "wx" and read the weather (new installs only)
+  StrHelper::strncpy(_prefs.guest_password, "wx", sizeof(_prefs.guest_password));
   _prefs.freq = LORA_FREQ;
   _prefs.sf = LORA_SF;
   _prefs.bw = LORA_BW;

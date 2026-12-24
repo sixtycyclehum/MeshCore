@@ -22,7 +22,8 @@ Build it yourself: `pio run -e Heltec_v3_tempest_gateway -t upload`
 2. Pick your Wi-Fi, choose an admin password, **Connect**. The screen shows the new address
    (also http://tempest-gw-xxxx.local).
 3. On that address (login `admin`), under **Mesh node**: radio preset (starts on EU), name,
-   optional guest password. **Pick on map** sets the location. Reboot from the Console.
+   guest password (starts as `wx`, so anyone can read the telemetry). **Pick on map** sets the location.
+   Reboot from the Console.
 4. **Tempest:** station elevation (meters). **Weather replies:** location name (it answers `wx` on #wx already).
 
 The Tempest hub must be on the same network (UDP 50222). The page shows packets heard.
@@ -122,7 +123,7 @@ Web page → **Reset**, or in the serial monitor / web Console:
 - `factory reset gateway`: clears Wi-Fi, Tempest, MQTT, bots, observer and screen settings.
   Keeps the node's identity, contacts and passwords.
 - `factory reset`: also wipes the mesh side (new identity, name, radio, admin password
-  `password`), like a fresh install.
+  `password`, guest password `wx`), like a fresh install.
 
 Both reboot into the `Tempest-GW-XXXX` set-up hotspot. Not available over the mesh.
 

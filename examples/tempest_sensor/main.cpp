@@ -204,6 +204,33 @@ void halt() {
 
 static char command[160];
 
+#ifdef DISPLAY_CLASS
+// Warm resets (USB flashing, restart, factory reset) can catch the OLED mid-transfer or still half
+// powered, and it then ignores its start-up commands: a dark screen until the board is unplugged.
+// Free the I2C bus, let the panel's power drain and hold it in reset, then start it normally.
+static void oledColdStart() {
+#if defined(PIN_BOARD_SDA) && defined(PIN_BOARD_SCL)
+  Wire.end();
+  pinMode(PIN_BOARD_SDA, INPUT_PULLUP);
+  pinMode(PIN_BOARD_SCL, OUTPUT_OPEN_DRAIN);
+  for (int i = 0; i < 9 && digitalRead(PIN_BOARD_SDA) == LOW; i++) {   // clock out a stuck byte
+    digitalWrite(PIN_BOARD_SCL, LOW);  delayMicroseconds(5);
+    digitalWrite(PIN_BOARD_SCL, HIGH); delayMicroseconds(5);
+  }
+  pinMode(PIN_BOARD_SDA, OUTPUT_OPEN_DRAIN);                            // then a STOP
+  digitalWrite(PIN_BOARD_SDA, LOW);  delayMicroseconds(5);
+  digitalWrite(PIN_BOARD_SCL, HIGH); delayMicroseconds(5);
+  digitalWrite(PIN_BOARD_SDA, HIGH); delayMicroseconds(5);
+  Wire.begin(PIN_BOARD_SDA, PIN_BOARD_SCL);
+#endif
+#if PIN_OLED_RESET >= 0
+  pinMode(PIN_OLED_RESET, OUTPUT);
+  digitalWrite(PIN_OLED_RESET, LOW);
+#endif
+  delay(150);   // panel power is off since board.begin(); let it drain
+}
+#endif
+
 void setup() {
   Serial.begin(115200);
   delay(1000);
@@ -215,6 +242,7 @@ void setup() {
 #endif
 
 #ifdef DISPLAY_CLASS
+  oledColdStart();
   if (display.begin()) {
     display.startFrame();
     display.print("Please wait...");

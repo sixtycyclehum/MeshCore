@@ -20,6 +20,7 @@ h1{font-size:21px;line-height:1.2;margin:0}
 .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;margin-bottom:14px}
 .card h2{font-size:13px;text-transform:uppercase;letter-spacing:.06em;color:var(--mute);margin:0 0 10px;display:flex;justify-content:space-between;align-items:center}
 .link{background:none;border:0;color:var(--acc);font:inherit;font-size:14px;padding:4px 0;cursor:pointer;text-transform:none;letter-spacing:0}
+.link:disabled{color:var(--mute);cursor:default}
 .nets{list-style:none;margin:0 -6px;padding:0;max-height:300px;overflow:auto}
 .nets li{display:flex;align-items:center;gap:10px;padding:11px 8px;border-radius:9px;cursor:pointer;user-select:none}
 .nets li:hover{background:var(--sel)}
@@ -130,11 +131,16 @@ function drawNets(scanning){const ul=$('#nets');
 function pick(i){other=i<0;sel=other?null:nets[i];$('#other').hidden=!other;$('#pwrow').hidden=!(other||!sel.open);
  drawNets(false);if(other)$('#ossid').focus();else if(!sel.open)$('#pass').focus();check()}
 let scanTimer=null;
+// fetch that gives up after a few seconds (the radio hops channels while scanning, so a request can stall)
+async function getJson(u,ms=4000){const c=new AbortController(),t=setTimeout(()=>c.abort(),ms);
+ try{return await (await fetch(u,{signal:c.signal,cache:'no-store'})).json()}finally{clearTimeout(t)}}
+function scanBtn(busy){const b=$('#rescan');b.textContent=busy?'Scanning…':'Refresh';b.disabled=busy}
 async function scan(refresh){clearTimeout(scanTimer);
- try{const r=await (await fetch('/api/setup/scan'+(refresh?'?refresh=1':''))).json();
-  nets=(r.nets||[]).sort((a,b)=>b.rssi-a.rssi);drawNets(r.scanning);if(r.scanning)scanTimer=setTimeout(()=>scan(false),1500)}
- catch(e){scanTimer=setTimeout(()=>scan(false),2500)}}
-$('#rescan').onclick=()=>{$('#rescan').textContent='Scanning…';scan(true).then(()=>setTimeout(()=>$('#rescan').textContent='Refresh',1500))};
+ try{const r=await getJson('/api/setup/scan'+(refresh?'?refresh=1':''));
+  nets=(r.nets||[]).sort((a,b)=>b.rssi-a.rssi);drawNets(r.scanning);scanBtn(r.scanning);
+  if(r.scanning)scanTimer=setTimeout(()=>scan(false),1000)}
+ catch(e){scanBtn(true);scanTimer=setTimeout(()=>scan(refresh),1000)}}
+$('#rescan').onclick=()=>{scanBtn(true);scan(true)};
 function ssid(){return other?$('#ossid').value.trim():(sel?sel.ssid:'')}
 function check(){const p=$('#pass').value,na=$('#nadmin').value;let ok=!!ssid();
  if(!$('#pwrow').hidden&&p&&p.length<8)ok=false;if(!$('#needadmin').hidden&&!$('#admin').value)ok=false;
@@ -167,6 +173,6 @@ async function poll(name,t0){let j=null;
  $('#needadmin').hidden=!info.need_admin;$('#newadmin').hidden=!info.admin_default;
  if(!info.need_admin&&!info.admin_default)$('#admincard').hidden=true;
  if(info.connected&&info.ssid){$('#cur').hidden=false;$('#cur').textContent='Now on '+info.ssid+'. Pick a network to switch.'}
- drawNets(true);scan(false);check()})();
+ drawNets(true);scanBtn(true);scan(false);check()})();
 </script>
 </body></html>)HTML";

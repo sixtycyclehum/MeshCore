@@ -36,6 +36,7 @@ class UITask : public BaseUITask {
   char _qr_text[80] = "";
   uint8_t _qr[qrcodegen_BUFFER_LEN_FOR_VERSION(3)];   // 107 bytes
 
+  void reinitDisplay();
   void startCycle();
   void enterSetup();
   void renderSetup();

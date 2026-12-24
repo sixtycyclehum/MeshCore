@@ -68,8 +68,17 @@ void UITask::setContrast(uint8_t level) {
 #endif
 }
 
-void UITask::startCycle() {
+// Re-send the panel's start-up commands. Cheap insurance at the natural screen changes (end of the
+// boot logo, set-up mode, PRG presses), in case a power dip during Wi-Fi start-up reset the panel.
+void UITask::reinitDisplay() {
+#ifdef DISPLAY_CLASS
+  display.begin();
+#endif
   _display->turnOn();
+}
+
+void UITask::startCycle() {
+  reinitDisplay();
   setContrast(FULL_CONTRAST);
   _phase = PH_INFO;
   _phase_start = millis();
@@ -80,7 +89,7 @@ void UITask::startCycle() {
 /* ---------------------------------------------------------------- set-up screens */
 
 void UITask::enterSetup() {
-  _display->turnOn();
+  reinitDisplay();
   setContrast(FULL_CONTRAST);
   _phase = PH_SETUP;
   _setup_activity = millis();
@@ -326,7 +335,9 @@ void UITask::loop() {
   if (ev == BUTTON_EVENT_CLICK) {
     if (_phase == PH_BOOT && observer.enabled()) observer.pauseThisBoot();   // rescue: skip observer this boot
     if (_phase == PH_SETUP) {           // set-up: wake up / next page
-      _display->turnOn();
+      reinitDisplay();
+      setContrast(FULL_CONTRAST);
+      _setup_dim = false;
       if (now - _setup_activity < SETUP_DIM_MILLIS) _setup_page ^= 1;
       _setup_activity = now;
       _setup_page_at = now + SETUP_PAGE_MILLIS;
@@ -357,7 +368,7 @@ void UITask::loop() {
     } else if (!setup && _phase == PH_SETUP) {
       uint32_t ok = gateway.setupOkAt();
       if (ok && now - ok < 15000) {     // just set up from a phone: show off the new address
-        _display->turnOn();
+        reinitDisplay();
         setContrast(FULL_CONTRAST);
         _phase = PH_JOINED;
         _phase_start = now;

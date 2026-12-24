@@ -291,7 +291,10 @@ private:
   bool             _mdns_on = false;
   bool             _sta_paused = false;   // old network's retries paused while a phone uses the hotspot
   uint32_t         _no_clients_since = 0;
+  uint8_t          _scan_fails = 0;
+  uint32_t         _scan_retry_at = 0;
   void setupLoop();
+  void collectScan(int n);
   void startAp();
   void stopAp();
 };

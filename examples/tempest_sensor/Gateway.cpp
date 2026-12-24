@@ -1401,13 +1401,36 @@ bool Gateway::applyMeshJson(const char* body, size_t len, String& ids_json, Stri
 static DNSServer dns;
 
 void Gateway::startAp() {
-  WiFi.mode(_cfg.wifi_ssid[0] ? WIFI_AP_STA : WIFI_AP);
+  // AP+STA from the start: a scan needs the STA side, and switching modes later kicks phones off
+  WiFi.mode(WIFI_AP_STA);
+  if (_scan_n < 0 && WiFi.status() != WL_CONNECTED) {
+    // first network list now, before the hotspot exists, so nobody gets bumped by it (about 2 s)
+    collectScan(WiFi.scanNetworks(false, false, false, 150));
+  }
   WiFi.softAP(_ap_name, apOpen() ? NULL : adminPassword());   // 192.168.4.1
   _ap_active = true;
   // captive portal: every name resolves to us, so phones pop up the set-up page by themselves
   dns.setErrorReplyCode(DNSReplyCode::NoError);
   _dns_on = dns.start(53, "*", WiFi.softAPIP());
-  if (_scan_n < 0) _scan_req = true;   // have the network list ready before anyone asks
+}
+
+void Gateway::collectScan(int n) {
+  if (n < 0) return;   // failed: keep what we had (or nothing, so the next request scans again)
+  lock();
+  _scan_n = 0;
+  for (int i = 0; i < n && _scan_n < 16; i++) {
+    String s = WiFi.SSID(i);
+    if (s.length() == 0 || s.length() > 32 || s == _ap_name) continue;
+    int dup = -1;   // keep the strongest of each name (mesh/extenders repeat names)
+    for (int j = 0; j < _scan_n; j++) if (s == _scan[j].ssid) { dup = j; break; }
+    if (dup >= 0) { if (WiFi.RSSI(i) > _scan[dup].rssi) _scan[dup].rssi = WiFi.RSSI(i); continue; }
+    ScanEntry& e = _scan[_scan_n++];
+    strlcpy(e.ssid, s.c_str(), sizeof(e.ssid));
+    e.rssi = WiFi.RSSI(i);
+    e.open = WiFi.encryptionType(i) == WIFI_AUTH_OPEN;
+  }
+  unlock();
+  WiFi.scanDelete();
 }
 
 void Gateway::stopAp() {
@@ -1428,30 +1451,19 @@ void Gateway::setupLoop() {
   uint32_t now = millis();
   if (_dns_on) dns.processNextRequest();
 
-  // scan (async, so the hotspot keeps running)
-  if (_scan_req && !_scanning && _su_state != SU_CONNECTING) {
-    _scan_req = false;
-    if (WiFi.scanNetworks(true, false) == WIFI_SCAN_RUNNING) _scanning = true;
+  // refresh scan: async with short hops per channel (~2 s), so phones on the hotspot barely notice
+  if (_scan_req && !_scanning && _su_state != SU_CONNECTING && (int32_t)(now - _scan_retry_at) >= 0) {
+    if ((WiFi.getMode() & WIFI_MODE_STA) == 0) WiFi.mode(_ap_active ? WIFI_AP_STA : WIFI_STA);
+    int16_t r = WiFi.scanNetworks(true, false, false, 150);
+    if (r == WIFI_SCAN_RUNNING) { _scan_req = false; _scanning = true; _scan_fails = 0; }
+    else if (++_scan_fails >= 4) { _scan_req = false; _scan_fails = 0; }      // give up; the page offers Refresh
+    else _scan_retry_at = now + 1000;                                         // radio busy: try again shortly
   }
   if (_scanning) {
     int n = WiFi.scanComplete();
     if (n != WIFI_SCAN_RUNNING) {
       _scanning = false;
-      lock();
-      _scan_n = 0;
-      for (int i = 0; i < n && _scan_n < 16; i++) {
-        String s = WiFi.SSID(i);
-        if (s.length() == 0 || s.length() > 32 || s == _ap_name) continue;
-        int dup = -1;   // keep the strongest of each name (mesh/extenders repeat names)
-        for (int j = 0; j < _scan_n; j++) if (s == _scan[j].ssid) { dup = j; break; }
-        if (dup >= 0) { if (WiFi.RSSI(i) > _scan[dup].rssi) _scan[dup].rssi = WiFi.RSSI(i); continue; }
-        ScanEntry& e = _scan[_scan_n++];
-        strlcpy(e.ssid, s.c_str(), sizeof(e.ssid));
-        e.rssi = WiFi.RSSI(i);
-        e.open = WiFi.encryptionType(i) == WIFI_AUTH_OPEN;
-      }
-      unlock();
-      WiFi.scanDelete();
+      if (n >= 0) collectScan(n);   // a failed scan keeps the old list
     }
   }
 

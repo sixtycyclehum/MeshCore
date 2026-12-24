@@ -98,7 +98,9 @@ hosts, which is how community maps and analyzers such as LetsMesh,
 as meshcoretomqtt, so it also works with your own broker or CoreScope.
 
 **Set up** (web page → **Packet observer**):
-1. Tick **Report received packets** and enter your **IATA** code (nearest airport, e.g. `MBS`).
+1. Tick **Report received packets** and enter your **IATA** code: your local mesh's region code if it
+   has one (the **MeshMapper ↗** link beside the field opens `<code>.meshmapper.net` to check),
+   otherwise your nearest airport's code, e.g. `MBS`.
 2. Open a host, pick a preset (**LetsMesh US**, **MeshMapper**, **RF Lab**) and tick **Enabled**.
    Presets log in with a token signed by the node's key; nothing to sign up for. Owner key and
    email are optional, for LetsMesh.

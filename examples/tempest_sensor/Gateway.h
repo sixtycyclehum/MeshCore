@@ -214,6 +214,7 @@ public:
   bool inSetup() const;                          // hotspot up and not on Wi-Fi
   bool wifiConfigured() const { return _cfg.wifi_ssid[0] != 0; }
   bool wifiConnected() const;
+  bool apActive() const { return _ap_active; }
   const char* apName() const { return _ap_name; }
   const char* hostName() const { return _host_name; }   // mDNS name, without ".local"
   bool apOpen() const;                           // hotspot has no password (admin password under 8 chars)

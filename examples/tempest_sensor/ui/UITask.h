@@ -11,9 +11,9 @@
 // page for a few seconds, then back to the weather. Long press powers off (as stock).
 // While the set-up hotspot is on (no Wi-Fi yet, or Wi-Fi lost), set-up screens take over and stay:
 //   Wi-Fi QR code <-> how to join by hand, "phone connected" once someone joins, then "connected"
-//   with the new address. Dims after 10 min and switches to a moving reminder after 30 (OLED burn-in).
+//   -> the info page with the new address. Dims after 10 min and switches to a moving reminder after 30 (OLED burn-in).
 class UITask : public BaseUITask {
-  enum Phase : uint8_t { PH_BOOT, PH_INFO, PH_SCROLL, PH_OFF, PH_SETUP, PH_JOINED };
+  enum Phase : uint8_t { PH_BOOT, PH_INFO, PH_SCROLL, PH_OFF, PH_SETUP };
 
   int _prevBtnState;
   NodePrefs* _node_prefs;
@@ -45,6 +45,8 @@ class UITask : public BaseUITask {
   bool _last_press_advanced = false;
   unsigned long _bright_until = 0;     // weather pages: full brightness until then, then dimmed
   bool _dimmed = false;
+  uint8_t _radio_was = 0;             // Wi-Fi connected / hotspot on, last seen
+  unsigned long _reinit_at = 0;        // re-init the panel then (0 = not pending)
 
   void onPress(unsigned long now);
   void showInfo();
@@ -56,7 +58,6 @@ class UITask : public BaseUITask {
   void renderSetupManual(bool lost);
   void renderSetupPhone();
   void renderConnecting();
-  void renderJoined();
   void renderSaver();
   void titleBar(const char* text);
   void pageDots(int n, int cur, int x, int y);

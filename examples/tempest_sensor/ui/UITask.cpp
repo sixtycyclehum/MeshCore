@@ -16,7 +16,6 @@
 #define SETUP_PAGE_MILLIS    7000             // QR <-> manual instructions
 #define SETUP_DIM_MILLIS     (10UL * 60000)   // then dim
 #define SETUP_SAVER_MILLIS   (30UL * 60000)   // then a small moving reminder (burn-in)
-#define JOINED_MILLIS        (3UL * 60000)    // "connected" screen with the new address
 #define DOUBLE_PRESS_MILLIS  350              // two PRG presses closer than this = double press
 #define DEBOUNCE_MILLIS      40
 #define MANUAL_PAGE_MILLIS   10000            // after a PRG press, hold that page at least this long
@@ -84,8 +83,7 @@ void UITask::reinitDisplay() {
 void UITask::startCycle() {
   const GatewayConfig& c = gateway.config();
   unsigned long now = millis();
-  if (!_display->isOn() || _phase == PH_BOOT || _phase == PH_OFF) reinitDisplay();
-  else _display->turnOn();
+  reinitDisplay();
   setContrast(FULL_CONTRAST);
   _dimmed = false;
   _phase = PH_SCROLL;
@@ -127,7 +125,9 @@ void UITask::onPress(unsigned long now) {
   } else if (_phase == PH_SCROLL && _display->isOn()) {
     _page++;                            // next page now, and hold it a while
     advanced = true;
-    if (_dimmed) { setContrast(FULL_CONTRAST); _dimmed = false; }
+    reinitDisplay();                    // cheap, and revives a panel that a power dip reset
+    setContrast(FULL_CONTRAST);
+    _dimmed = false;
     _phase_start = now;
     _bright_until = now + (unsigned long)c.oled_info_s * 1000UL;
     unsigned long hold = (unsigned long)c.oled_page_s * 1000UL;
@@ -261,20 +261,6 @@ void UITask::renderConnecting() {
   _display->fillRect(12 + (pos * (w - 16)) / w, 40, 16, 6);
 }
 
-void UITask::renderJoined() {
-  char wifi[40], ip[40], wx[40], host[40];
-  gateway.displayLines(wifi, ip, wx, sizeof(ip));   // we only need the address
-  titleBar("CONNECTED!");
-  _display->setTextSize(1);
-  snprintf(host, sizeof(host), "%.21s", gateway.wifiSsid());
-  _display->drawTextCentered(_display->width() / 2, 15, host);
-  int w = _display->getTextWidth(ip) + 12;   // the address, framed
-  _display->drawRect((_display->width() - w) / 2, 27, w, 15);
-  _display->drawTextCentered(_display->width() / 2, 31, ip);
-  snprintf(host, sizeof(host), "%s.local", gateway.hostName());
-  _display->drawTextCentered(_display->width() / 2, 53, host);
-}
-
 void UITask::renderSaver() {
   // small reminder that hops around every few seconds
   unsigned long slot = millis() / 5000;
@@ -370,8 +356,6 @@ long UITask::renderCurrScreen() {
     _display->drawTextCentered(_display->width() / 2, 48, observer.enabled() ? "PRG = pause observer" : _role_label);
   } else if (_phase == PH_SETUP) {
     renderSetup();
-  } else if (_phase == PH_JOINED) {
-    renderJoined();
   } else if (_phase == PH_INFO) {
     renderInfo();
   } else {
@@ -414,16 +398,8 @@ void UITask::loop() {
     if (setup && _phase != PH_SETUP) {
       enterSetup();
     } else if (!setup && _phase == PH_SETUP) {
-      uint32_t ok = gateway.setupOkAt();
-      if (ok && now - ok < 15000) {     // just set up from a phone: show off the new address
-        reinitDisplay();
-        setContrast(FULL_CONTRAST);
-        _phase = PH_JOINED;
-        _phase_start = now;
-        _next_refresh = 0;
-      } else {
-        startCycle();
-      }
+      if (gateway.wifiConnected()) showInfo();   // on Wi-Fi now: show the new address for a bit
+      else startCycle();
     } else if (_phase == PH_SETUP) {
       unsigned long idle = (long)(now - _setup_activity) > 0 ? now - _setup_activity : 0;
       bool dim = idle >= SETUP_DIM_MILLIS;
@@ -433,8 +409,20 @@ void UITask::loop() {
         _setup_page_at = now + SETUP_PAGE_MILLIS;
         _next_refresh = 0;
       }
-    } else if (_phase == PH_JOINED && (long)(now - _phase_start) >= (long)JOINED_MILLIS) {
-      startCycle();
+    }
+
+    // Joining or leaving Wi-Fi draws bursts of current that can reset the panel (dark screen while
+    // the firmware thinks it's on). Re-send its start-up commands shortly after each change.
+    uint8_t radio = (gateway.wifiConnected() ? 1 : 0) | (gateway.apActive() ? 2 : 0);
+    if (radio != _radio_was) { _radio_was = radio; _reinit_at = now + 2000; }
+    if (_reinit_at && (long)(now - _reinit_at) >= 0) {
+      _reinit_at = 0;
+      if (_phase != PH_OFF) {
+        reinitDisplay();
+        bool dim = _phase == PH_SETUP ? _setup_dim : _dimmed;
+        setContrast(dim ? c.oled_dim : FULL_CONTRAST);
+        _next_refresh = 0;
+      }
     }
   }
 

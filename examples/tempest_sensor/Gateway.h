@@ -246,6 +246,10 @@ private:
   volatile bool _ntp_reported;
   volatile uint32_t _restart_at;
   volatile uint8_t  _reset_req = 0;
+  volatile bool     _rain_dirty = false;   // rain total changed since the last NVS save
+  uint32_t          _rain_saved_at = 0;
+  void saveRain();
+  int  dayKey(uint32_t epoch);
   bool          _ap_active;
   uint32_t      _wifi_down_since;
   uint32_t      _next_mqtt_attempt;

@@ -159,6 +159,13 @@ void Gateway::begin(NodePrefs* prefs) {
   if (rtc_rain_magic == RAIN_MAGIC) {
     _tempest.rain_today_mm = rtc_rain_mm;
     _tempest.rain_day = rtc_rain_day;
+  } else {   // power loss or reflash: fall back to the copy saved in flash (checked against the date on the next obs)
+    Preferences p;
+    if (p.begin("tgwrain", true)) {
+      _tempest.rain_today_mm = p.getFloat("mm", 0);
+      _tempest.rain_day = p.getInt("day", -1);
+      p.end();
+    }
   }
   _ntp_time = 0;
   _ntp_reported = false;
@@ -382,6 +389,24 @@ void Gateway::saveBots() {
     p.putBytes(key, &_bots[i], sizeof(ChannelBot));
   }
   p.end();
+}
+
+int Gateway::dayKey(uint32_t epoch) {
+  time_t et = epoch;
+  struct tm lt;
+  localtime_r(&et, &lt);
+  return (lt.tm_year + 1900) * 1000 + lt.tm_yday;
+}
+
+// keep today's rain in flash too, so a power cut or firmware update doesn't zero it
+void Gateway::saveRain() {
+  lock();
+  float mm = _tempest.rain_today_mm; int day = _tempest.rain_day;
+  _rain_dirty = false;
+  unlock();
+  Preferences p;
+  if (p.begin("tgwrain", false)) { p.putFloat("mm", mm); p.putInt("day", day); p.end(); }
+  _rain_saved_at = millis();
 }
 
 void Gateway::eraseSettings() {
@@ -714,12 +739,9 @@ void Gateway::handleTempestPacket(const char* buf, size_t len) {
     if (getObs(obs, 16, v)) t.battery_v = v;
 
     // rain: obs_st only carries the last minute, so keep a running total since local midnight
-    time_t et = epoch;
-    struct tm lt;
-    localtime_r(&et, &lt);
-    int day = (lt.tm_year + 1900) * 1000 + lt.tm_yday;
-    if (t.rain_day != day) { t.rain_today_mm = 0; t.rain_day = day; }
-    if (getObs(obs, 12, v) && v > 0) t.rain_today_mm += v;
+    int day = dayKey(epoch);
+    if (t.rain_day != day) { t.rain_today_mm = 0; t.rain_day = day; _rain_dirty = true; }
+    if (getObs(obs, 12, v) && v > 0) { t.rain_today_mm += v; _rain_dirty = true; }
     rtc_rain_mm = t.rain_today_mm; rtc_rain_day = t.rain_day; rtc_rain_magic = RAIN_MAGIC;
 
     // lightning: per-minute bins over the last hour
@@ -856,7 +878,9 @@ void Gateway::taskLoop() {
   udpLoop();
   mqttLoop();
   observer.loop();
-  if (_restart_at && (int32_t)(millis() - _restart_at) >= 0) ESP.restart();
+  bool restarting = _restart_at && (int32_t)(millis() - _restart_at) >= 0;
+  if (_rain_dirty && (restarting || millis() - _rain_saved_at > 10 * 60000UL)) saveRain();   // at most every 10 min
+  if (restarting) ESP.restart();
 }
 
 /* ------------------------------------------------------------------ status */
@@ -1175,6 +1199,21 @@ bool Gateway::handleCommand(char* cmd, char* reply) {
   }
   if (strcmp(cmd, "wx") == 0) {
     weatherText(reply, 160);
+    return true;
+  }
+  if (strcmp(cmd, "rain") == 0 || strncmp(cmd, "rain set ", 9) == 0) {
+    lock();
+    if (cmd[4]) {   // rain set <amount in the page's rain units>: correct today's total
+      float v = atof(&cmd[9]);
+      uint32_t now = _tempest.obs_epoch ? _tempest.obs_epoch : (uint32_t)time(nullptr);
+      if (v < 0 || now < 1700000000UL) { unlock(); strcpy(reply, "Need a valid amount and the time (NTP or a Tempest report)"); return true; }
+      _tempest.rain_today_mm = _cfg.rain_units == RAIN_MM ? v : v * 25.4f;
+      _tempest.rain_day = dayKey(now);
+      rtc_rain_mm = _tempest.rain_today_mm; rtc_rain_day = _tempest.rain_day; rtc_rain_magic = RAIN_MAGIC;
+      _rain_dirty = true; _rain_saved_at = millis() - 10 * 60000UL;   // save on the next pass
+    }
+    snprintf(reply, 160, "Rain today %.2f %s", rainToUnits(_tempest.rain_today_mm), rainUnitName());
+    unlock();
     return true;
   }
   if (strcmp(cmd, "wifi") == 0 || strcmp(cmd, "wifi status") == 0) {

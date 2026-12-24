@@ -39,6 +39,9 @@ The Tempest hub must be on the same network (UDP 50222). The page shows packets 
 | 16 | Tempest battery |
 | 20–27 | MQTT values |
 
+The Tempest only broadcasts rain per minute, so the gateway adds it up since local midnight; rain that falls
+while it is off is missed. Fix the total with `rain set`.
+
 Wind, rain and UV are "Analog Input" (Cayenne LPP has no types for them). Base channel and units
 are set on the web page.
 
@@ -101,6 +104,7 @@ the boot logo to skip it for that boot. `observer` prints a one-line status.
 ## Console commands
 
 `wx`, `ver`, `wifi`, `wifi ssid|pass|apply`, `observer [on|off]`, `factory reset [gateway]`,
+`rain` / `rain set 0.57` (correct today's rain total),
 plus all MeshCore sensor commands.
 
 ## Factory reset

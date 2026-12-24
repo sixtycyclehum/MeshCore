@@ -17,6 +17,9 @@
 #define SETUP_DIM_MILLIS     (10UL * 60000)   // then dim
 #define SETUP_SAVER_MILLIS   (30UL * 60000)   // then a small moving reminder (burn-in)
 #define JOINED_MILLIS        (3UL * 60000)    // "connected" screen with the new address
+#define DOUBLE_PRESS_MILLIS  350              // two PRG presses closer than this = double press
+#define DEBOUNCE_MILLIS      40
+#define MANUAL_PAGE_MILLIS   10000            // after a PRG press, hold that page at least this long
 
 // 'meshcore', 128x13px
 static const uint8_t meshcore_logo [] PROGMEM = {
@@ -77,13 +80,64 @@ void UITask::reinitDisplay() {
   _display->turnOn();
 }
 
+// wake up on the weather pages (keeps the current page), bright for a few seconds before dimming
 void UITask::startCycle() {
+  const GatewayConfig& c = gateway.config();
+  unsigned long now = millis();
+  if (!_display->isOn() || _phase == PH_BOOT || _phase == PH_OFF) reinitDisplay();
+  else _display->turnOn();
+  setContrast(FULL_CONTRAST);
+  _dimmed = false;
+  _phase = PH_SCROLL;
+  _phase_start = now;                 // the blank-out timer counts from here
+  _bright_until = now + (unsigned long)c.oled_info_s * 1000UL;
+  _next_page_at = now + (unsigned long)c.oled_page_s * 1000UL;
+  _next_refresh = 0;                  // redraw now
+}
+
+// Wi-Fi + radio info page (double press)
+void UITask::showInfo() {
   reinitDisplay();
   setContrast(FULL_CONTRAST);
+  _dimmed = false;
   _phase = PH_INFO;
   _phase_start = millis();
-  _page = 0;
-  _next_refresh = 0;   // redraw now
+  _next_refresh = 0;
+}
+
+void UITask::onPress(unsigned long now) {
+  const GatewayConfig& c = gateway.config();
+  bool dbl = _last_press_at && now - _last_press_at < DOUBLE_PRESS_MILLIS;
+  bool advanced = false;
+
+  if (_phase == PH_BOOT) {
+    if (observer.enabled()) observer.pauseThisBoot();   // rescue: skip the observer this boot
+    startCycle();
+  } else if (_phase == PH_SETUP) {      // set-up: wake up / other page
+    reinitDisplay();
+    setContrast(FULL_CONTRAST);
+    _setup_dim = false;
+    if (now - _setup_activity < SETUP_DIM_MILLIS) _setup_page ^= 1;
+    _setup_activity = now;
+    _setup_page_at = now + SETUP_PAGE_MILLIS;
+    _next_refresh = 0;
+  } else if (dbl && _phase != PH_INFO) {
+    if (_last_press_advanced && _page > 0) _page--;   // undo the first press's page turn
+    showInfo();
+  } else if (_phase == PH_SCROLL && _display->isOn()) {
+    _page++;                            // next page now, and hold it a while
+    advanced = true;
+    if (_dimmed) { setContrast(FULL_CONTRAST); _dimmed = false; }
+    _phase_start = now;
+    _bright_until = now + (unsigned long)c.oled_info_s * 1000UL;
+    unsigned long hold = (unsigned long)c.oled_page_s * 1000UL;
+    _next_page_at = now + (hold > MANUAL_PAGE_MILLIS ? hold : MANUAL_PAGE_MILLIS);
+    _next_refresh = 0;
+  } else {
+    startCycle();                       // off, info page or "connected": back to the weather
+  }
+  _last_press_at = dbl ? 0 : now;       // a third quick press starts a new pair
+  _last_press_advanced = advanced;
 }
 
 /* ---------------------------------------------------------------- set-up screens */
@@ -331,21 +385,14 @@ void UITask::loop() {
   const GatewayConfig& c = gateway.config();
 
 #if defined(PIN_USER_BTN) && defined(DISPLAY_CLASS)
-  int ev = user_btn.check();
-  if (ev == BUTTON_EVENT_CLICK) {
-    if (_phase == PH_BOOT && observer.enabled()) observer.pauseThisBoot();   // rescue: skip observer this boot
-    if (_phase == PH_SETUP) {           // set-up: wake up / next page
-      reinitDisplay();
-      setContrast(FULL_CONTRAST);
-      _setup_dim = false;
-      if (now - _setup_activity < SETUP_DIM_MILLIS) _setup_page ^= 1;
-      _setup_activity = now;
-      _setup_page_at = now + SETUP_PAGE_MILLIS;
-      _next_refresh = 0;
-    } else {
-      startCycle();                     // single press: start over at the info page
-    }
-  } else if (ev == BUTTON_EVENT_LONG_PRESS) {
+  int ev = user_btn.check();           // still the source of long presses (power off)
+  bool down = user_btn.isPressed();
+  if (down != _btn_down && now - _btn_edge_at >= DEBOUNCE_MILLIS) {
+    _btn_down = down;
+    _btn_edge_at = now;
+    if (down && _powering_off_at == 0) onPress(now);   // act on the press itself: no waiting
+  }
+  if (ev == BUTTON_EVENT_LONG_PRESS) {
     _display->turnOn();
     setContrast(FULL_CONTRAST);
     Serial.println("Powering Off");
@@ -397,13 +444,15 @@ void UITask::loop() {
     if (_phase == PH_BOOT && now - _started_at >= BOOT_SCREEN_MILLIS) {
       startCycle();
     } else if (_phase == PH_INFO && (long)(now - _phase_start) >= (long)c.oled_info_s * 1000L) {
-      _phase = PH_SCROLL;
+      _phase = PH_SCROLL;               // back to the weather, on the page we left, dimmed
       _phase_start = now;
-      _page = 0;
+      _bright_until = now;
       _next_page_at = now + (unsigned long)c.oled_page_s * 1000UL;
       setContrast(c.oled_dim);
+      _dimmed = true;
       _next_refresh = 0;
     } else if (_phase == PH_SCROLL) {
+      if (!_dimmed && (long)(now - _bright_until) >= 0) { setContrast(c.oled_dim); _dimmed = true; }
       if (c.oled_scroll_min > 0 && (long)(now - _phase_start) >= (long)c.oled_scroll_min * 60000L) {
         _display->turnOff();
         _phase = PH_OFF;

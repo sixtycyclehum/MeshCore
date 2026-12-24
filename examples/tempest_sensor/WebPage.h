@@ -190,7 +190,7 @@ const TIPS={
 'Channel bots':'Up to 4 bots, each with its own channel, trigger word and reply.',
 'Topic → telemetry mappings':'Each row turns one MQTT value into a telemetry reading.',
 'Weather replies':'Answers "wx" on mesh channels. Start with one bot on a channel your friends use.',
-'Screen':'The defaults are fine.',
+'Screen':'PRG shows the next page; a double press shows the Wi-Fi and radio info. The defaults are fine.',
 'MQTT broker':'Optional. Adds values from your own broker (e.g. Home Assistant) to the telemetry.',
 'MQTT values':'Latest values from the MQTT topics mapped below.',
 'Packet observer':'Optional. Sends what this node hears to community coverage maps. Uses memory; turn it off if the page gets slow.',
@@ -238,8 +238,8 @@ const TIPS={
 'Min seconds':'Keeps the bot from flooding the channel when lots of people ask.',
 'Only answer region':'Ignore requests sent without a region.',
 // screen
-'Info page':'How long the Wi-Fi and radio page shows after power-up or a PRG press.',
-'Weather page':'Seconds per page while scrolling.',
+'Info page':'How long the Wi-Fi and radio page shows after a double press of PRG. The screen also stays bright this long after waking.',
+'Weather page':'Seconds per page while scrolling. A page you pick with PRG stays at least 10 s.',
 'Scroll for':'Then the screen turns off to save the display. Press PRG to wake it. 0 = never blank.',
 'Dimmed brightness':'Brightness while scrolling, 1–255. Full is 207.',
 // mqtt

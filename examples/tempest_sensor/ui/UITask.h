@@ -5,9 +5,10 @@
 #include "qrcodegen.h"
 
 // Tempest gateway screen:
-//   wake (boot / PRG press) -> Wi-Fi + radio info page at full brightness
-//   -> dimmed weather pages, one every few seconds, for a few minutes -> blank.
-// Single PRG press restarts the cycle; long press powers off (as stock).
+//   wake (boot / PRG press) -> weather pages, one every few seconds, bright at first, then dimmed,
+//   for a few minutes -> blank.
+// PRG: wakes the screen, or shows the next page straight away. Double press: Wi-Fi + radio info
+// page for a few seconds, then back to the weather. Long press powers off (as stock).
 // While the set-up hotspot is on (no Wi-Fi yet, or Wi-Fi lost), set-up screens take over and stay:
 //   Wi-Fi QR code <-> how to join by hand, "phone connected" once someone joins, then "connected"
 //   with the new address. Dims after 10 min and switches to a moving reminder after 30 (OLED burn-in).
@@ -36,6 +37,17 @@ class UITask : public BaseUITask {
   char _qr_text[80] = "";
   uint8_t _qr[qrcodegen_BUFFER_LEN_FOR_VERSION(3)];   // 107 bytes
 
+  // PRG presses, read straight off the pin so a single press acts at once (the button helper holds
+  // clicks back while it waits to see if a double click is coming)
+  bool _btn_down = false;
+  unsigned long _btn_edge_at = 0;
+  unsigned long _last_press_at = 0;
+  bool _last_press_advanced = false;
+  unsigned long _bright_until = 0;     // weather pages: full brightness until then, then dimmed
+  bool _dimmed = false;
+
+  void onPress(unsigned long now);
+  void showInfo();
   void reinitDisplay();
   void startCycle();
   void enterSetup();

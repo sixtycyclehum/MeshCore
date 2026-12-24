@@ -76,8 +76,8 @@ Shown in `{trend}` / `{pchange}`, the OLED pressure page, the web page, and tele
 
 ## Screen
 
-Wakes on a Wi-Fi/IP/radio page, then dims and cycles weather pages, then blanks.
-PRG: restart the cycle. Hold PRG: power off. Timings on the web page.
+Cycles weather pages (bright, then dimmed), then blanks.
+PRG: wake, or next page. Double press: Wi-Fi/IP/radio info. Hold: power off. Timings on the web page.
 
 ## MQTT inputs
 

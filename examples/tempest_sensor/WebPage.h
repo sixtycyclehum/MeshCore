@@ -154,7 +154,7 @@ footer{font-size:12px;color:var(--mute);text-align:center;margin:8px 0 24px}a{co
 <section><h2>Packet observer</h2>
 <div class="form">
 <div class="chk"><input type="checkbox" name="enabled" id="oe"><label for="oe" style="margin:0;color:var(--ink)">Report received packets</label></div>
-<div><label>IATA code</label><input name="iata" maxlength="7" style="text-transform:uppercase"></div>
+<div><label>IATA code <a id="iatalink" style="float:right;color:var(--acc)" href="https://meshmapper.net" target="_blank" rel="noopener">MeshMapper ↗</a></label><input name="iata" maxlength="7" style="text-transform:uppercase"></div>
 <div><label>Status every, min</label><input name="status_minutes" type="number" min="0" max="120"></div>
 <div><label>Owner public key</label><input name="owner_key" maxlength="64" placeholder="your companion's 64-hex key"></div>
 <div><label>Owner email</label><input name="owner_email" maxlength="63"></div>
@@ -257,7 +257,7 @@ const TIPS={
 'Offset':'Then add this. 0 = unchanged.',
 // observer
 'Report received packets':'Turns on the observer. Each server below gets a copy of every packet this node hears.',
-'IATA code':'The 3-letter code of your nearest airport, e.g. MBS. Groups your node on the maps.',
+'IATA code':'Your mesh region\'s code, which groups your node on the maps. Use your local mesh\'s code if it has one (the link checks whether MeshMapper has a map for it); otherwise your nearest airport\'s 3-letter code, e.g. MBS.',
 'Status every':'How often to tell the servers this observer is online. 0 = only when it connects.',
 'Owner public key':'Optional. Your companion\'s public key, to link this observer to your LetsMesh account.',
 'Owner email':'Optional. Links this observer to your LetsMesh account.',
@@ -508,7 +508,7 @@ function wireSlot(d){const ps=d.querySelector('[data-k=preset]');
  d.querySelector('[data-k=name]').addEventListener('input',e=>d.querySelector('.snm').textContent=e.target.value||'Host');
  lockPreset(d);}
 async function loadObs(){ocfg=await (await fetch('/api/observer')).json();
- for(const n of ['iata','status_minutes','owner_key','owner_email'])of[n].value=ocfg[n];of.enabled.checked=ocfg.enabled;
+ for(const n of ['iata','status_minutes','owner_key','owner_email'])of[n].value=ocfg[n];of.enabled.checked=ocfg.enabled;iataLink();
  $('#slots').innerHTML=ocfg.slots.map(slotHtml).join('');document.querySelectorAll('details.slot[data-i]').forEach(wireSlot);obsStatus();}
 const kb=n=>Math.round(n/1024)+' KB';
 const dur=s=>s<120?s+'s':s<7200?Math.round(s/60)+'m':Math.round(s/3600)+'h';
@@ -518,6 +518,11 @@ async function obsStatus(){if(!ocfg)return;try{const s=await (await fetch('/api/
   st.textContent=x.state=='connected'?`Connected ${dur(x.up_s)} · ${x.sent} sent${x.dropped?' · '+x.dropped+' dropped':''}`:
    x.state=='off'?'off':x.state=='connecting'?'Connecting…':(x.text||x.state)+(x.sent?` · ${x.sent} sent`:'');});
  }catch(e){}}
+// MeshMapper regions live at <code>.meshmapper.net: the link opens the map for the code typed
+function iataLink(){const c=of.iata.value.trim().toLowerCase(),a=$('#iatalink');
+ if(/^[a-z]{3,4}$/.test(c)){a.href=`https://${c}.meshmapper.net`;a.textContent=`${c.toUpperCase()} on MeshMapper ↗`}
+ else{a.href='https://meshmapper.net';a.textContent='MeshMapper ↗'}}
+of.iata.addEventListener('input',iataLink);
 of.addEventListener('submit',async e=>{e.preventDefault();const b={enabled:of.enabled.checked,iata:of.iata.value.trim(),status_minutes:+of.status_minutes.value,owner_key:of.owner_key.value.trim(),owner_email:of.owner_email.value.trim()};
  b.slots=[...document.querySelectorAll('details.slot[data-i]')].map(d=>{const o={};d.querySelectorAll('[data-k]').forEach(el=>{const k=el.dataset.k;
   o[k]=el.type=='checkbox'?el.checked:(el.type=='number'||k=='preset')?Number(el.value):el.value});return o});

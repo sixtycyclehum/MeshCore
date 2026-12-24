@@ -352,6 +352,7 @@ void UITask::loop() {
     _powering_off_at = now + POWEROFF_DELAY;
   }
 #endif
+  now = millis();   // a PRG press may have re-initialised the panel (~15 ms): don't time against a stale clock
 
   // set-up mode takes over the screen until Wi-Fi works
   if (_powering_off_at == 0 && _phase != PH_BOOT) {
@@ -377,7 +378,7 @@ void UITask::loop() {
         startCycle();
       }
     } else if (_phase == PH_SETUP) {
-      unsigned long idle = now - _setup_activity;
+      unsigned long idle = (long)(now - _setup_activity) > 0 ? now - _setup_activity : 0;
       bool dim = idle >= SETUP_DIM_MILLIS;
       if (dim != _setup_dim) { _setup_dim = dim; setContrast(dim ? c.oled_dim : FULL_CONTRAST); _next_refresh = 0; }
       if (!dim && (long)(now - _setup_page_at) >= 0) {
@@ -385,16 +386,17 @@ void UITask::loop() {
         _setup_page_at = now + SETUP_PAGE_MILLIS;
         _next_refresh = 0;
       }
-    } else if (_phase == PH_JOINED && now - _phase_start >= JOINED_MILLIS) {
+    } else if (_phase == PH_JOINED && (long)(now - _phase_start) >= (long)JOINED_MILLIS) {
       startCycle();
     }
   }
 
-  // screen state machine
+  // screen state machine (signed elapsed times: startCycle() stamps _phase_start a little after `now`)
+  now = millis();
   if (_powering_off_at == 0) {
     if (_phase == PH_BOOT && now - _started_at >= BOOT_SCREEN_MILLIS) {
       startCycle();
-    } else if (_phase == PH_INFO && now - _phase_start >= (unsigned long)c.oled_info_s * 1000UL) {
+    } else if (_phase == PH_INFO && (long)(now - _phase_start) >= (long)c.oled_info_s * 1000L) {
       _phase = PH_SCROLL;
       _phase_start = now;
       _page = 0;
@@ -402,7 +404,7 @@ void UITask::loop() {
       setContrast(c.oled_dim);
       _next_refresh = 0;
     } else if (_phase == PH_SCROLL) {
-      if (c.oled_scroll_min > 0 && now - _phase_start >= (unsigned long)c.oled_scroll_min * 60000UL) {
+      if (c.oled_scroll_min > 0 && (long)(now - _phase_start) >= (long)c.oled_scroll_min * 60000L) {
         _display->turnOff();
         _phase = PH_OFF;
       } else if ((long)(now - _next_page_at) >= 0) {

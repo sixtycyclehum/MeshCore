@@ -162,6 +162,7 @@ protected:
       }
       memcpy(&r.timestamp, data, 4);
       r.exposed = b.entities;
+      r.is_public = bot_open[i];
       r.can_control = b.can_control && !bot_open[i];
       size_t nl = strlen(getNodeName()) + 2;           // channel messages also carry "<node name>: "
       r.max_len = nl < 130 ? 150 - nl : 20;

@@ -233,7 +233,7 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const get=async u=>(await fetch(u)).json();
 const post=async(u,b)=>{try{return await (await fetch(u,{method:'POST',headers:{'Content-Type':'application/json','X-Gateway':'1'},body:JSON.stringify(b||{})})).json()}catch(e){return{ok:false,error:"Couldn't reach the node"}}};
 function say(id,ok,txt){const m=$(id);m.className=ok===null?'':ok?'okm':'err';m.textContent=txt}
-const LEVELS=['Anyone','Guests (logged in)','Listed people + admins','Admins only'];
+const LEVELS=['Anyone, channels + logins','Guests, no channels','Listed + admins, no channels','Admins only, no channels'];
 let ents=[],people=[],bots=[],cfg={},cur=null,sig='',haOn=false;
 
 // ---------- tabs ----------
@@ -295,8 +295,8 @@ function sync(){const pin=ef.source.value=='pin';
  $('#vadd').disabled=$$('#vals tr').length>=6;
  $('#vlegend').textContent=sensor?'Rename states (optional)':t=='number'?'Named values (optional)':'Values';
  $('#vnote').textContent=pin&&!sensor?'Tick the ones that need the extra step.':sensor?'Example: word "open", state "on" makes a door sensor reply OPEN instead of ON.':w?'The state column is what the thing reports once it worked; that\'s how a command gets confirmed. * accepts any update. Blank matches the word or payload.':'';
- const n={0:'Anyone who can write on a bot channel with control turned on can use this. Add a PIN or confirm step for anything that matters. Everyone on the channel can read a PIN sent there.',
-  1:'Works by DM or Command Line only. Channels can\'t control it.',2:'Works by DM or Command Line only. Channels can\'t control it.'+(people.length?'':' Nobody is listed yet, so admins only.'),3:'Works from an admin\'s Command Line or DM only. Channels can\'t control it.'};
+ const n={0:'For anyone on a channel whose bot offers this and allows control, and anyone logged in to the node. On a private channel, that means whoever has its key. Add a PIN or confirm step for anything that matters. Everyone on the channel can read a PIN sent there.',
+  1:'Works by DM or Command Line only. Channels can\'t control it.',2:'Works by DM or Command Line only. Channels can\'t control it: a channel message doesn\'t prove who sent it.'+(people.length?'':' Nobody is listed yet, so admins only.'),3:'Works from an admin\'s Command Line or DM only. Channels can\'t control it.'};
  $('#wnote').textContent=n[ef.write_level.value]}
 // choosing an extra step protects something: with nothing ticked it would silently do nothing
 const guardAll=()=>{const c=$$('#vals [data-v=guarded]');if(ef.guard.value!='0'&&c.length&&!c.some(x=>x.checked))c.forEach(x=>x.checked=true)};
@@ -399,6 +399,7 @@ function wireBot(d){const i=+d.dataset.b,q=k=>d.querySelector(`[data-k=${k}]`),t
  const dirty=()=>{d.dataset.dirty=1;const t=d.querySelector('.st');t.textContent='not saved yet';t.classList.add('unsaved');const m=d.querySelector('#bm'+i);m.className='unsaved';m.textContent='Not saved yet'};
  const upd=()=>{d.querySelector('.breg').style.display=q('scope_mode').value=='2'?'':'none';const on=ents.filter(e=>has(mask(d),e.i)),w=[];
   const nr=on.filter(e=>e.read>0).map(e=>e.name);if(nr.length)w.push(`Not readable here ("Who can read it" isn't Anyone): ${nr.join(', ')}.`);
+  if(!q('can_control').checked&&on.some(e=>e.writable))w.push('People can only read here. To let them switch things, tick "Allow control from this channel".');
   if(q('can_control').checked){const nw=on.filter(e=>e.writable&&e.write>0).map(e=>e.name);if(nw.length)w.push(`Not controllable here ("Who can control it" isn't Anyone): ${nw.join(', ')}.`);
    if(q('channel').value.startsWith('#')&&!q('key_hex').value)w.push('Anyone who guesses this hashtag gets control. A private channel is safer.')}
   d.querySelector('.bwarn').textContent=w.join(' ');

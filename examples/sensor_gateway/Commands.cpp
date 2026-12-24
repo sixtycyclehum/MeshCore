@@ -171,7 +171,16 @@ CmdResult Commands::set(const Requester& r, const ReplyTo& to, int idx, const ch
   if (!mayWrite(idx, e.write_level, e.people, r)) {
     accessLog.add(r, what, LOG_DENIED);
     if (r.src == SRC_CHANNEL && !(r.exposed & (1UL << idx))) return CMD_SILENT;
-    snprintf(reply, sz, "%s: not allowed%s", e.name, r.src == SRC_CHANNEL ? " from this channel" : "");
+    // say which setting is in the way, so it can be fixed
+    const char* why = e.write_level == LEVEL_ADMIN ? ", admins only" : ", you're not on its People list";
+    if (r.src == SRC_CHANNEL) {
+      bool level = e.write_level != LEVEL_ANYONE;
+      if (r.is_public) why = " on Public";
+      else if (!r.can_control && level) why = " here. Needs \"Allow control\" on the bot and \"Anyone\" on the entity";
+      else if (!r.can_control) why = " here. Needs \"Allow control\" on the bot";
+      else why = " here. Needs \"Who can control it\" set to Anyone";
+    }
+    snprintf(reply, sz, "%s: not allowed%s", e.name, why);
     return CMD_REPLY;
   }
   bool over_mesh = !isLocal(r.src);

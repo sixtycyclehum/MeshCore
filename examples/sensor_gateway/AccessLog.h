@@ -30,6 +30,7 @@ struct Requester {
   char     name[32];        // as claimed (channel), else blank
   uint32_t timestamp;       // the sender's clock
   uint32_t exposed;         // channel: entities this bot offers
+  bool     is_public;       // channel: the Public one, never controls anything
   bool     can_control;     // channel: bot may send commands
   uint16_t max_len;         // longest reply that fits
 };

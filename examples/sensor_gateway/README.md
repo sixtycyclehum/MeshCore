@@ -73,7 +73,8 @@ An entity can also be a pin on the board. It works with no Wi-Fi, broker or Home
 - Control defaults to listed people + admins. For control from a channel, set the entity to
   **Anyone** and turn on **Allow control** for that bot.
 - Channel senders can't be verified: anyone with the key can send, and can read a PIN sent there.
-  Use a private channel. Control is never allowed on Public.
+  Use a private channel, shared only with people who should have that control: the key is the
+  permission. Control is never allowed on Public.
 - Three wrong PINs lock that sender (or channel) out for 5 minutes, then longer.
 - Recorded messages can't be replayed. Commands more than 10 minutes off the node's clock are refused.
 

@@ -52,6 +52,9 @@ details.slot[open]>summary{border-bottom:1px solid var(--line)}
 .toks{display:flex;flex-wrap:wrap;gap:4px;margin:6px 0}.toks button{padding:2px 7px;font-size:12px;font-family:ui-monospace,Menlo,Consolas,monospace}
 .prev{font-size:13px;background:var(--bg);border:1px dashed var(--line);border-radius:6px;padding:6px 8px;word-break:break-word}.prev .n{float:right;color:var(--mute);margin-left:8px}.prev .n.over{color:var(--bad)}
 footer{font-size:12px;color:var(--mute);text-align:center;margin:8px 0 24px}a{color:var(--acc)}
+.tip{display:inline-flex;align-items:center;justify-content:center;width:15px;height:15px;margin-left:5px;border-radius:50%;border:1px solid var(--mute);color:var(--mute);font-size:10px;font-weight:700;line-height:1;cursor:help;vertical-align:1px;text-transform:none;letter-spacing:0}
+.tip:hover,.tip:focus{border-color:var(--acc);color:var(--acc);outline:none}
+#tipbox{position:fixed;z-index:50;max-width:min(280px,90vw);padding:8px 10px;border-radius:6px;background:var(--ink);color:var(--bg);font-size:13px;line-height:1.4;box-shadow:0 4px 14px rgba(0,0,0,.25);pointer-events:none;display:none}
 </style></head><body><main>
 <header><h1 id="node">Tempest gateway</h1><span id="wifi" class="pill">Wi-Fi</span><span id="tp" class="pill">Tempest</span><span id="mq" class="pill">MQTT</span><span id="clk" class="pill">Clock</span></header>
 
@@ -163,6 +166,125 @@ footer{font-size:12px;color:var(--mute);text-align:center;margin:8px 0 24px}a{co
 <p class="note"><b>Gateway settings</b>: Wi-Fi, Tempest, MQTT, bots, observer, screen. Keeps the node's identity, contacts and passwords. <b>Everything</b>: also the mesh side, so the node gets a new identity, name, radio settings and admin password (<code>password</code>), like a fresh install. Either way it reboots into the <code>Tempest-GW-XXXX</code> set-up hotspot.</p></section>
 <footer><span id="ver">Tempest gateway</span> · Firmware update: <a href="/update">/update</a> · login <code>admin</code> / node admin password</footer>
 </main>
+<script>
+// Tooltips: a "?" after each label that has an entry here. Keys are the label's opening words;
+// "Section|Label" picks a tip for one section only. New rows (bots, observer slots) get them automatically.
+const TIPS={
+// section headings
+'Mesh node':'Name and radio. Pick a preset and a name; the rest can stay as is.',
+'Console':'Type MeshCore commands, same as the serial monitor. Try "wx", "ver" or "rain".',
+'Wi-Fi':'Needed for Tempest data, MQTT, the clock and the observer.',
+'Tempest':'Most people only need to turn this on.',
+'Tempest now':'Latest readings from your Tempest. Updates on its own.',
+'Channel bots':'Up to 4 bots, each with its own channel, trigger word and reply.',
+'Topic → telemetry mappings':'Each row turns one MQTT value into a telemetry reading.',
+'Weather replies':'Answers "wx" on mesh channels. Start with one bot on a channel your friends use.',
+'Screen':'The defaults are fine.',
+'MQTT broker':'Optional. Adds values from your own broker (e.g. Home Assistant) to the telemetry.',
+'MQTT values':'Latest values from the MQTT topics mapped below.',
+'Packet observer':'Optional. Sends what this node hears to community coverage maps. Uses memory; turn it off if the page gets slow.',
+// mesh node
+'Node name':'How this node shows up on the mesh and in contact lists.',
+'Radio preset':'Pick your area\'s preset; it fills in the radio fields. Every node must match to hear each other.',
+'Frequency':'Must match the other nodes in your mesh. Set by the preset.',
+'Bandwidth':'Set by the preset. Change only if your local mesh uses something different.',
+'Spreading factor':'Set by the preset. Change only if your local mesh uses something different.',
+'Coding rate':'Set by the preset. Change only if your local mesh uses something different.',
+'TX power':'Transmit power. Higher reaches farther; stay within your legal limit.',
+'Latitude':'Where the node shows on maps. Leave 0 to keep the location private.',
+'Longitude':'Where the node shows on maps. Leave 0 to keep the location private.',
+'Local advert':'How often to announce itself to nodes in direct range.',
+'Flood advert':'How often to announce itself across the whole mesh. Keep it rare (12 h or more) to save airtime.',
+'Guest password':'Lets anyone with it log in and read the weather telemetry.',
+'New admin password':'For this page and full admin over the mesh. Blank keeps the current one. Also the set-up hotspot password if 8+ characters.',
+// wi-fi & time
+'Network name':'Your Wi-Fi network. 2.4 GHz only.',
+'Wi-Fi|Password':'Blank keeps the saved password.',
+'Time zone (POSIX':'Only for zones not in the list, e.g. EST5EDT,M3.2.0,M11.1.0',
+'Time zone':'Used for the clock and to restart the rain total at midnight.',
+'NTP server 1':'Where the clock gets the time. pool.ntp.org is fine.',
+'NTP server 2':'Backup time server.',
+// tempest
+'Listen for Tempest':'The Tempest hub broadcasts on your local network. The gateway must be on the same network.',
+'Base LPP channel':'Telemetry channel numbers start here. Leave at 10 unless something else uses those numbers.',
+'Wind units':'Used on this page, the screen, replies and telemetry.',
+'Rain units':'Used on this page, the screen, replies and telemetry.',
+'Station elevation':'Height above sea level, to show sea-level pressure like forecasts do. 0 shows raw station pressure.',
+'Drop readings older':'Stop reporting Tempest values if no report arrives for this long.',
+'Guests get':'Off means only the admin can read the weather telemetry.',
+// replies
+'Location name':'Starts each reply, so people can tell stations apart.',
+'Weather replies|Temperature':'Used on this page, the screen, replies and telemetry.',
+'Weather replies|Pressure':'Used on this page, the screen, replies and telemetry.',
+'Answer DMs':'Replies to logged-in users who message the node. Most phone apps can\'t message a sensor, so channel bots reach more people.',
+'Enabled':'Turns this bot on.',
+'Channel (':'Where the bot listens and replies: #name for a hashtag channel, Public, or a name for a private channel (paste its key below).',
+'Private key':'From your app\'s channel share screen. Only for private channels.',
+'Trigger word':'The bot answers messages starting with this word. "wx Coleman" only gets the station named Coleman.',
+'Reply region':'Limits how far the reply spreads. "Same as request" is right unless your mesh uses regions.',
+'Region name':'A region set up on your repeaters.',
+'Min seconds':'Keeps the bot from flooding the channel when lots of people ask.',
+'Only answer region':'Ignore requests sent without a region.',
+// screen
+'Info page':'How long the Wi-Fi and radio page shows after power-up or a PRG press.',
+'Each weather page':'Seconds per page while scrolling.',
+'Scroll for':'Then the screen turns off to save the display. Press PRG to wake it.',
+'Dimmed brightness':'Brightness while scrolling.',
+// mqtt
+'Enable MQTT':'Connect to your broker to pull in extra values. Leave off if you don\'t use MQTT.',
+'MQTT broker|Host':'Your broker\'s address, e.g. 192.168.1.10.',
+'MQTT broker|Port':'Usually 1883.',
+'MQTT broker|Username':'Only if your broker needs a login.',
+'MQTT broker|Password':'Blank keeps the saved password.',
+'Client ID':'Any name not used by another device on your broker.',
+'Topic (':'The MQTT topic to read. + and # wildcards work.',
+'JSON key':'If the payload is JSON, the field to read. Blank for a plain number.',
+'LPP type':'How the value is labelled in telemetry (temperature, humidity, ...).',
+'MQTT broker|Channel':'Telemetry channel number. 20–27 are free by default.',
+'Scale':'Multiply the value by this. 1 = unchanged.',
+'Offset':'Then add this. 0 = unchanged.',
+// observer
+'Report received packets':'Turns on the observer. Each server below gets a copy of every packet this node hears.',
+'IATA code':'The 3-letter code of your nearest airport. Groups your node on the maps.',
+'Re-send status':'How often to tell the servers this observer is online.',
+'Owner public key':'Your companion\'s public key, to link this observer to your LetsMesh account.',
+'Owner email':'Links this observer to your LetsMesh account.',
+'Packet observer|Enabled':'Send packets to this server.',
+'Preset':'Pick a known server and it fills in the rest. Custom for your own.',
+'Packet observer|Name':'Just a label for you.',
+'Server':'The server\'s address.',
+'Packet observer|Port':'Filled in by the preset.',
+'Transport':'WSS and TLS are encrypted and need about 40 KB of memory each. TCP and WS need much less.',
+'WebSocket path':'The part of the address after the host, e.g. /mqtt.',
+'Login':'Token: signed with this node\'s key (LetsMesh, MeshMapper). Password: a normal username and password.',
+'Token audience':'Leave blank.',
+'Packet observer|Username':'Only for password logins.',
+'Packet observer|Password':'Only for password logins.',
+'Status topic':'Leave as is unless the server\'s instructions say otherwise.',
+'Packets topic':'Leave as is unless the server\'s instructions say otherwise.'};
+function tipFor(el){const t=(el.childNodes[0]&&el.childNodes[0].nodeType==3?el.childNodes[0].textContent:el.textContent).trim();
+ if(!t)return null;const sec=(el.closest('section')?.querySelector('h2')?.firstChild?.textContent||'').trim();
+ if(/template/.test(t)&&el.tagName=='LABEL')return 'Write your own reply. Click a token to insert it; blank uses the default.';
+ let best=null,bl=0;for(const k in TIPS){const [s2,l]=k.includes('|')?k.split('|'):[null,k];
+  if(s2&&s2!==sec)continue;if((t===l||(el.tagName!='H2'&&t.startsWith(l)))&&(l.length+(s2?100:0))>bl){best=TIPS[k];bl=l.length+(s2?100:0)}}return best}
+function addTips(root){root.querySelectorAll('label:not([data-tipped]),h2:not([data-tipped]),th:not([data-tipped])').forEach(el=>{el.dataset.tipped=1;
+ if(el.tagName=='LABEL'&&el.querySelector('input[type=checkbox]'))return addTipAfter(el,el.lastChild);const tip=tipFor(el);if(!tip)return;
+ const i=document.createElement('span');i.className='tip';i.tabIndex=0;i.textContent='?';i.dataset.tip=tip;
+ const first=el.childNodes[0];first&&first.nodeType==3?first.after(i):el.appendChild(i)})}
+function addTipAfter(el){const tip=tipFor({childNodes:[{nodeType:3,textContent:el.textContent}],textContent:el.textContent,tagName:'LABEL',closest:s=>el.closest(s)});
+ if(!tip)return;const i=document.createElement('span');i.className='tip';i.tabIndex=0;i.textContent='?';i.dataset.tip=tip;el.appendChild(i)}
+const tipbox=document.createElement('div');tipbox.id='tipbox';document.body.appendChild(tipbox);
+function showTip(e){const t=e.target.closest?.('.tip');if(!t)return;tipbox.textContent=t.dataset.tip;tipbox.style.display='block';
+ const r=t.getBoundingClientRect(),w=tipbox.offsetWidth,h=tipbox.offsetHeight;let x=Math.min(Math.max(8,r.left+r.width/2-w/2),innerWidth-w-8);
+ let y=r.bottom+6;if(y+h>innerHeight-8)y=r.top-h-6;tipbox.style.left=x+'px';tipbox.style.top=y+'px'}
+function hideTip(e){if(e.target.closest?.('.tip'))tipbox.style.display='none'}
+document.addEventListener('mouseover',showTip);document.addEventListener('mouseout',hideTip);
+document.addEventListener('focusin',showTip);document.addEventListener('focusout',hideTip);
+document.addEventListener('click',e=>{const t=e.target.closest?.('.tip');if(t){e.preventDefault();t.focus();showTip({target:t})}},true);
+addEventListener('scroll',()=>tipbox.style.display='none',{passive:true});
+new MutationObserver(()=>addTips(document)).observe(document.querySelector('main'),{childList:true,subtree:true});
+addTips(document);
+</script>
 <script>
 const $=s=>document.querySelector(s),f=$('#f');let types=[],cfg=null;
 const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));

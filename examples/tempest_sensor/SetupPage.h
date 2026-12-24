@@ -51,6 +51,7 @@ input:focus,select:focus{outline:2px solid var(--acc);outline-offset:-1px;border
 .btn2{display:inline-block;margin-top:14px;padding:11px 18px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--ink);font:inherit;text-decoration:none;cursor:pointer}
 .cur{font-size:14px;color:var(--mute);margin:-4px 0 10px}
 [hidden]{display:none!important}
+.secret{-webkit-text-security:disc}.secret.shown{-webkit-text-security:none}
 </style></head><body><main>
 <div class="brand">
 <svg width="44" height="44" viewBox="0 0 44 44" aria-hidden="true"><rect width="44" height="44" rx="11" fill="var(--acc)"/>
@@ -64,16 +65,16 @@ input:focus,select:focus{outline:2px solid var(--acc);outline-offset:-1px;border
 <ul class="nets" id="nets"><li class="empty">Looking for networks…</li></ul>
 <div id="other" hidden><label for="ossid">Network name</label><input id="ossid" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="32"></div>
 <div id="pwrow" hidden><label for="pass">Wi-Fi password</label>
-<div class="pw"><input id="pass" type="password" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="63"><button type="button" data-eye="pass">Show</button></div></div>
+<div class="pw"><input id="pass" class="secret" type="text" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" data-1p-ignore data-lpignore="true" maxlength="63"><button type="button" data-eye="pass">Show</button></div></div>
 <div class="hint">2.4 GHz networks only. Use the same network as your Tempest hub.</div>
 </div>
 
 <div class="card" id="admincard">
 <h2 id="adminh">Admin password</h2>
 <div id="needadmin" hidden><label for="admin">Current admin password</label>
-<div class="pw"><input id="admin" type="password" autocomplete="current-password"><button type="button" data-eye="admin">Show</button></div></div>
+<div class="pw"><input id="admin" class="secret" type="text" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" data-1p-ignore data-lpignore="true" maxlength="15"><button type="button" data-eye="admin">Show</button></div></div>
 <div id="newadmin" hidden><label for="nadmin">New admin password <span style="font-weight:400">(recommended)</span></label>
-<div class="pw"><input id="nadmin" type="password" autocomplete="new-password" maxlength="15"><button type="button" data-eye="nadmin">Show</button></div>
+<div class="pw"><input id="nadmin" class="secret" type="text" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" data-1p-ignore data-lpignore="true" maxlength="15"><button type="button" data-eye="nadmin">Show</button></div>
 <div class="hint">8–15 characters, no spaces. Protects this page, mesh admin and the set-up hotspot. Leave blank to keep <b>password</b>.</div></div>
 </div>
 
@@ -118,7 +119,14 @@ const TZS=[['Eastern (Detroit, New York)','EST5EDT,M3.2.0,M11.1.0','America/New_
 ['Australia East (Sydney)','AEST-10AEDT,M10.1.0,M4.1.0/3','Australia/Sydney Australia/Melbourne Australia/Hobart Australia/Canberra'],['Australia (Brisbane)','AEST-10','Australia/Brisbane'],
 ['New Zealand','NZST-12NZDT,M9.5.0,M4.1.0/3','Pacific/Auckland'],['UTC','UTC0','UTC Etc/UTC']];
 let info={},sel=null,nets=[],other=false;
-document.querySelectorAll('[data-eye]').forEach(b=>b.onclick=()=>{const i=$('#'+b.dataset.eye);i.type=i.type=='password'?'text':'password';b.textContent=i.type=='password'?'Show':'Hide'});
+// Masked text fields, not password fields: phones otherwise offer to invent and save a "strong
+// password" for what is just someone else's Wi-Fi password. Browsers without the masking style
+// fall back to real password fields.
+const MASK=window.CSS&&CSS.supports('-webkit-text-security','disc');
+document.querySelectorAll('.secret').forEach(i=>{if(!MASK)i.type='password'});
+document.querySelectorAll('[data-eye]').forEach(b=>b.onclick=()=>{const i=$('#'+b.dataset.eye);
+ const show=MASK?!i.classList.contains('shown'):i.type=='password';
+ if(MASK)i.classList.toggle('shown',show);else i.type=show?'text':'password';b.textContent=show?'Hide':'Show'});
 function bars(r){const n=r>-55?4:r>-67?3:r>-78?2:1;let s='<svg width="20" height="16" viewBox="0 0 20 16" aria-hidden="true">';
  for(let i=0;i<4;i++){const h=4+i*4;s+=`<rect x="${i*5}" y="${16-h}" width="3.4" height="${h}" rx="1" fill="${i<n?'var(--acc)':'var(--line)'}"/>`}return s+'</svg>'}
 const LOCK='<svg class="lk" width="14" height="16" viewBox="0 0 14 16" aria-hidden="true"><rect x="1" y="7" width="12" height="8.5" rx="2" fill="currentColor"/><path d="M4 7V5a3 3 0 0 1 6 0v2" fill="none" stroke="currentColor" stroke-width="1.8"/></svg>';

@@ -85,7 +85,7 @@ struct GatewayConfig {
   uint8_t  pressure_units;     // 0 = inHg, 1 = hPa
   uint8_t  dm_enabled;         // reply to "wx" sent as a direct message
   uint8_t  bot_enabled;        // reply to the trigger word on a group channel
-  char     bot_channel[32];    // "#weather", "Public", or any name when a key is given
+  char     bot_channel[32];    // "#wx", "Public", or any name when a key is given
   char     bot_key_hex[33];    // 32 hex chars for a private channel; blank = derive (#hashtag / Public)
   char     bot_trigger[16];    // default "wx"
   uint16_t bot_cooldown_s;     // min seconds between channel replies
@@ -112,7 +112,7 @@ struct ChannelBot {
   uint8_t  region_only;        // ignore requests that weren't sent in a region
   uint8_t  _pad;
   uint16_t cooldown_s;
-  char     channel[32];        // "#weather", "Public", or any name when a key is given
+  char     channel[32];        // "#wx", "Public", or any name when a key is given
   char     key_hex[33];        // 32 hex chars for a private channel
   char     trigger[16];
   char     region[32];

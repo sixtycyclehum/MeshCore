@@ -23,7 +23,7 @@ Build it yourself: `pio run -e Heltec_v3_tempest_gateway -t upload`
    (also http://tempest-gw-xxxx.local).
 3. On that address (login `admin`), under **Mesh node**: radio preset (starts on EU), name,
    optional guest password. **Pick on map** sets the location. Reboot from the Console.
-4. **Tempest:** station elevation (meters). **Weather replies:** location name.
+4. **Tempest:** station elevation (meters). **Weather replies:** location name (it answers `wx` on #wx already).
 
 The Tempest hub must be on the same network (UDP 50222). The page shows packets heard.
 If the gateway loses Wi-Fi for 30 s, the hotspot and QR code come back so you can fix it.
@@ -50,6 +50,11 @@ Wind, rain and UV are "Analog Input" (Cayenne LPP has no types for them). Base c
 are set on the web page.
 
 ## `wx` replies
+
+Out of the box, bot 1 answers `wx` on **#wx**, the shared weather channel. Keep both so any
+number of gateways can share one channel across linked meshes: everyone asks `wx` and every
+station answers with its own location name; `wx <town>` asks just one. Random 2–8 s delays and a
+30 s cooldown keep the channel calm, and a reply region can keep answers local.
 
 Default reply:
 `Coleman: 36°F, 96% RH, 29.78 inHg falling slowly. Wind WSW 3 mph, gust 5. Rain 0.00 in. UV 0.1. No lightning.`

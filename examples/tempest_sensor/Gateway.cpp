@@ -318,8 +318,9 @@ void Gateway::setDefaults() {
   _cfg.temp_units = 0;
   _cfg.pressure_units = 0;
   _cfg.dm_enabled = 1;
-  _cfg.bot_enabled = 0;
-  copyStr(_cfg.bot_channel, sizeof(_cfg.bot_channel), "#weather");
+  // out of the box: answer "wx" on #wx, the shared weather channel (works across linked meshes)
+  _cfg.bot_enabled = 1;
+  copyStr(_cfg.bot_channel, sizeof(_cfg.bot_channel), "#wx");
   copyStr(_cfg.bot_trigger, sizeof(_cfg.bot_trigger), "wx");
   _cfg.bot_cooldown_s = 30;
   _cfg.oled_info_s = 10;
@@ -375,7 +376,7 @@ void Gateway::loadBots() {
   if (!any) {   // first boot on this version: move the old single channel bot into slot 1
     ChannelBot& b = _bots[0];
     b.enabled = _cfg.bot_enabled;
-    copyStr(b.channel, sizeof(b.channel), _cfg.bot_channel[0] ? _cfg.bot_channel : "#weather");
+    copyStr(b.channel, sizeof(b.channel), _cfg.bot_channel[0] ? _cfg.bot_channel : "#wx");
     copyStr(b.key_hex, sizeof(b.key_hex), _cfg.bot_key_hex);
     copyStr(b.trigger, sizeof(b.trigger), _cfg.bot_trigger[0] ? _cfg.bot_trigger : "wx");
     b.cooldown_s = _cfg.bot_cooldown_s;

@@ -1343,6 +1343,7 @@ String Gateway::meshJson() {
   d["advert_interval"] = p->advert_interval * 2;        // minutes
   d["flood_advert_interval"] = p->flood_advert_interval; // hours
   d["guest_password"] = p->guest_password;
+  d["path_hash_mode"] = p->path_hash_mode;
   String out;
   serializeJson(d, out);
   return out;
@@ -1369,6 +1370,8 @@ bool Gateway::applyMeshJson(const char* body, size_t len, String& ids_json, Stri
     push(cmd);
     radio = true;
   }
+  int phm = d["path_hash_mode"] | (int)p->path_hash_mode;
+  if (phm >= 0 && phm <= 2 && phm != p->path_hash_mode) { snprintf(cmd, sizeof(cmd), "set path.hash.mode %d", phm); push(cmd); }
   int tx = d["tx"] | (int)p->tx_power_dbm;
   if (tx != p->tx_power_dbm) { snprintf(cmd, sizeof(cmd), "set tx %d", tx); push(cmd); }
   double lat = d["lat"] | p->node_lat, lon = d["lon"] | p->node_lon;

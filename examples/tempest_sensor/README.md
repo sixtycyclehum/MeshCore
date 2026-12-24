@@ -20,10 +20,12 @@ Build it yourself: `pio run -e Heltec_v3_tempest_gateway -t upload`
 1. Join Wi-Fi `Tempest-GW-XXXX` (password `password`) → http://192.168.4.1, login `admin` / `password`.
 2. **Wi-Fi:** your network, time zone → Save.
 3. On the IP shown on the screen, under **Mesh node**: radio preset (starts on EU), name, new admin
-   password, optional guest password. Reboot from the Console.
+   password, optional guest password. **Pick on map** sets the location (needs internet on your
+   computer or phone). Reboot from the Console.
 4. **Tempest:** station elevation (meters). **Weather replies:** location name.
 
 The Tempest hub must be on the same network (UDP 50222). The page shows packets heard.
+Every setting has a **?** tip; anything not listed above can stay as is.
 
 ## Telemetry
 

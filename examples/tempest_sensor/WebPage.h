@@ -22,11 +22,13 @@ section{background:var(--card);border:1px solid var(--line);border-radius:10px;p
 table{width:100%;border-collapse:collapse;font-size:14px}th,td{text-align:left;padding:6px 4px;border-bottom:1px solid var(--line);vertical-align:middle}
 th{font-size:12px;color:var(--mute);font-weight:600}
 .scroll{overflow-x:auto}
-label{display:block;font-size:12px;color:var(--mute);margin-bottom:3px}
+label{display:block;font-size:12px;line-height:16px;color:var(--mute);margin-bottom:3px}
 input,select{width:100%;padding:7px 8px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--ink);font:inherit}
 input[type=checkbox]{width:auto}
 input:disabled,select:disabled{opacity:.55;cursor:not-allowed}
-.form{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:10px 14px}
+.form{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:10px 14px;align-items:end}
+.form>div:not(.chk){display:flex;flex-direction:column;justify-content:flex-end;min-width:0}
+.form>.chk{min-height:37px}
 .chk{display:flex;align-items:center;gap:8px;font-size:14px;color:var(--ink)}
 button{font:inherit;padding:8px 14px;border-radius:6px;border:1px solid var(--acc);background:var(--acc);color:#fff;cursor:pointer}
 button.ghost{background:transparent;color:var(--acc)}
@@ -52,7 +54,7 @@ details.slot[open]>summary{border-bottom:1px solid var(--line)}
 .toks{display:flex;flex-wrap:wrap;gap:4px;margin:6px 0}.toks button{padding:2px 7px;font-size:12px;font-family:ui-monospace,Menlo,Consolas,monospace}
 .prev{font-size:13px;background:var(--bg);border:1px dashed var(--line);border-radius:6px;padding:6px 8px;word-break:break-word}.prev .n{float:right;color:var(--mute);margin-left:8px}.prev .n.over{color:var(--bad)}
 footer{font-size:12px;color:var(--mute);text-align:center;margin:8px 0 24px}a{color:var(--acc)}
-.tip{display:inline-flex;align-items:center;justify-content:center;width:15px;height:15px;margin-left:5px;border-radius:50%;border:1px solid var(--mute);color:var(--mute);font-size:10px;font-weight:700;line-height:1;cursor:help;vertical-align:1px;text-transform:none;letter-spacing:0}
+.tip{display:inline-flex;align-items:center;justify-content:center;width:14px;height:14px;margin-left:4px;border-radius:50%;border:1px solid var(--mute);color:var(--mute);font-size:10px;font-weight:700;line-height:1;cursor:help;vertical-align:-2px;text-transform:none;letter-spacing:0}
 .tip:hover,.tip:focus{border-color:var(--acc);color:var(--acc);outline:none}
 #tipbox{position:fixed;z-index:50;max-width:min(280px,90vw);padding:8px 10px;border-radius:6px;background:var(--ink);color:var(--bg);font-size:13px;line-height:1.4;box-shadow:0 4px 14px rgba(0,0,0,.25);pointer-events:none;display:none}
 </style></head><body><main>
@@ -74,9 +76,11 @@ footer{font-size:12px;color:var(--mute);text-align:center;margin:8px 0 24px}a{co
 <div><label>TX power, dBm</label><input name="tx" type="number" min="-9" max="22"></div>
 <div><label>Latitude</label><input name="lat" type="number" step="0.000001"></div>
 <div><label>Longitude</label><input name="lon" type="number" step="0.000001"></div>
-<div><label>Local advert every (min, 0 = off)</label><input name="advert_interval" type="number" min="0" max="240"></div>
-<div><label>Flood advert every (hours, 0 = off)</label><input name="flood_advert_interval" type="number" min="0" max="168"></div>
-<div><label>Guest password (blank = none)</label><input name="guest_password" maxlength="15"></div>
+<div><button type="button" class="ghost" id="mapbtn">Pick on map</button></div>
+<div><label>Local advert, min</label><input name="advert_interval" type="number" min="0" max="240"></div>
+<div><label>Flood advert, hours</label><input name="flood_advert_interval" type="number" min="0" max="168"></div>
+<div><label>Guest password</label><input name="guest_password" maxlength="15"></div>
+<div><label>Path hash size</label><select name="path_hash_mode"><option value="0">1 byte (default)</option><option value="1">2 bytes</option><option value="2">3 bytes</option></select></div>
 <div><label>New admin password</label><input name="admin_password" type="password" maxlength="15" placeholder="leave blank to keep"></div>
 </div>
 <div class="bar"><button type="submit">Apply mesh settings</button><button type="button" class="ghost" id="adv">Send advert</button><span id="mmsg"></span></div>
@@ -93,7 +97,7 @@ footer{font-size:12px;color:var(--mute);text-align:center;margin:8px 0 24px}a{co
 <form id="f">
 <section><h2>Wi-Fi</h2><div class="form">
 <div><label>Network name (SSID)</label><input name="wifi_ssid" maxlength="32"></div>
-<div><label>Password <span id="wpset"></span></label><input name="wifi_pass" type="password" maxlength="64" placeholder="leave blank to keep"></div>
+<div><label>Password<span id="wpset"></span></label><input name="wifi_pass" type="password" maxlength="64" placeholder="leave blank to keep"></div>
 <div><label>Time zone</label><select id="tzsel"></select></div>
 <div id="tzcustom"><label>Time zone (POSIX string)</label><input name="tz" maxlength="47"></div>
 <div><label>NTP server 1</label><input name="ntp1" maxlength="63" placeholder="pool.ntp.org"></div>
@@ -102,12 +106,12 @@ footer{font-size:12px;color:var(--mute);text-align:center;margin:8px 0 24px}a{co
 
 <section><h2>Tempest</h2><div class="form">
 <div class="chk"><input type="checkbox" name="tempest_enabled" id="te"><label for="te" style="margin:0;color:var(--ink)">Listen for Tempest UDP</label></div>
-<div><label>Base LPP channel (uses 7)</label><input name="tempest_channel" type="number" min="2" max="250"></div>
+<div><label>First LPP channel</label><input name="tempest_channel" type="number" min="2" max="250"></div>
 <div><label>Wind units</label><select name="wind_units"><option value="0">mph</option><option value="1">m/s</option><option value="2">km/h</option><option value="3">knots</option></select></div>
 <div><label>Rain units</label><select name="rain_units"><option value="0">inches</option><option value="1">mm</option></select></div>
-<div><label>Station elevation, m (0 = station pressure)</label><input name="elevation_m" type="number" step="0.1"></div>
-<div><label>Drop readings older than (min)</label><input name="stale_minutes" type="number" min="1" max="1440"></div>
-<div class="chk"><input type="checkbox" name="guest_access" id="ga"><label for="ga" style="margin:0;color:var(--ink)">Guests get weather/MQTT values</label></div>
+<div><label>Station elevation, m</label><input name="elevation_m" type="number" step="0.1"></div>
+<div><label>Stale after, min</label><input name="stale_minutes" type="number" min="1" max="1440"></div>
+<div class="chk"><input type="checkbox" name="guest_access" id="ga"><label for="ga" style="margin:0;color:var(--ink)">Guests see readings</label></div>
 </div>
 <p class="note" id="chmap"></p></section>
 
@@ -115,7 +119,7 @@ footer{font-size:12px;color:var(--mute);text-align:center;margin:8px 0 24px}a{co
 <div><label>Location name ({loc})</label><input name="location" maxlength="31" placeholder="node name"></div>
 <div><label>Temperature</label><select name="temp_units"><option value="0">°F</option><option value="1">°C</option></select></div>
 <div><label>Pressure</label><select name="pressure_units"><option value="0">inHg</option><option value="1">hPa</option></select></div>
-<div class="chk"><input type="checkbox" name="dm_enabled" id="dme"><label for="dme" style="margin:0;color:var(--ink)">Answer DMs ("wx", "weather", or any bot's trigger)</label></div>
+<div class="chk"><input type="checkbox" name="dm_enabled" id="dme"><label for="dme" style="margin:0;color:var(--ink)">Answer DMs</label></div>
 </div>
 <div class="tpl" id="dmtpl" data-label="DM reply"></div>
 <h2 style="margin-top:16px">Channel bots</h2>
@@ -123,10 +127,10 @@ footer{font-size:12px;color:var(--mute);text-align:center;margin:8px 0 24px}a{co
 <p class="note">Tokens fill in live values. "<b>wx coleman</b>" only gets stations whose location or name contains "coleman". Replies wait a random 2–8 s. For a private channel, paste its 32-hex key from your app. Reply region "Same as request" falls back to the node's default region.</p></section>
 
 <section><h2>Screen</h2><div class="form">
-<div><label>Info page after waking (seconds)</label><input name="oled_info_s" type="number" min="1" max="255"></div>
-<div><label>Each weather page (seconds)</label><input name="oled_page_s" type="number" min="1" max="60"></div>
-<div><label>Scroll for (minutes, 0 = never blank)</label><input name="oled_scroll_min" type="number" min="0" max="240"></div>
-<div><label>Dimmed brightness (1–255, full is 207)</label><input name="oled_dim" type="number" min="1" max="255"></div>
+<div><label>Info page, s</label><input name="oled_info_s" type="number" min="1" max="255"></div>
+<div><label>Weather page, s</label><input name="oled_page_s" type="number" min="1" max="60"></div>
+<div><label>Scroll for, min</label><input name="oled_scroll_min" type="number" min="0" max="240"></div>
+<div><label>Dimmed brightness</label><input name="oled_dim" type="number" min="1" max="255"></div>
 </div>
 <p class="note">Wakes on the Wi-Fi / IP / radio page at full brightness, then dims and cycles temperature, humidity, pressure, wind, rain, UV and lightning, then blanks. Press <b>PRG</b> once to start over; hold it to power off.</p></section>
 
@@ -135,7 +139,7 @@ footer{font-size:12px;color:var(--mute);text-align:center;margin:8px 0 24px}a{co
 <div><label>Host</label><input name="mqtt_host" maxlength="63"></div>
 <div><label>Port</label><input name="mqtt_port" type="number" min="1" max="65535"></div>
 <div><label>Username</label><input name="mqtt_user" maxlength="32"></div>
-<div><label>Password <span id="mpset"></span></label><input name="mqtt_pass" type="password" maxlength="64" placeholder="leave blank to keep"></div>
+<div><label>Password<span id="mpset"></span></label><input name="mqtt_pass" type="password" maxlength="64" placeholder="leave blank to keep"></div>
 <div><label>Client ID</label><input name="mqtt_client_id" maxlength="32"></div>
 </div>
 <h2 style="margin-top:16px">Topic → telemetry mappings</h2>
@@ -150,10 +154,10 @@ footer{font-size:12px;color:var(--mute);text-align:center;margin:8px 0 24px}a{co
 <section><h2>Packet observer</h2>
 <div class="form">
 <div class="chk"><input type="checkbox" name="enabled" id="oe"><label for="oe" style="margin:0;color:var(--ink)">Report received packets</label></div>
-<div><label>IATA code (nearest airport, e.g. MBS)</label><input name="iata" maxlength="7" style="text-transform:uppercase"></div>
-<div><label>Re-send status every (min, 0 = only on connect)</label><input name="status_minutes" type="number" min="0" max="120"></div>
-<div><label>Owner public key (optional, LetsMesh)</label><input name="owner_key" maxlength="64" placeholder="your companion's 64-hex key"></div>
-<div><label>Owner email (optional, LetsMesh)</label><input name="owner_email" maxlength="63"></div>
+<div><label>IATA code</label><input name="iata" maxlength="7" style="text-transform:uppercase"></div>
+<div><label>Status every, min</label><input name="status_minutes" type="number" min="0" max="120"></div>
+<div><label>Owner public key</label><input name="owner_key" maxlength="64" placeholder="your companion's 64-hex key"></div>
+<div><label>Owner email</label><input name="owner_email" maxlength="63"></div>
 </div>
 <p class="mem" id="omem"></p>
 <div id="slots"></div>
@@ -165,6 +169,13 @@ footer{font-size:12px;color:var(--mute);text-align:center;margin:8px 0 24px}a{co
 <div class="bar" style="margin-top:0"><button type="button" class="ghost" id="rsg">Reset gateway settings</button><button type="button" class="ghost" id="rsa" style="color:var(--bad);border-color:var(--bad)">Factory reset everything</button><span id="rsmsg"></span></div>
 <p class="note"><b>Gateway settings</b>: Wi-Fi, Tempest, MQTT, bots, observer, screen. Keeps the node's identity, contacts and passwords. <b>Everything</b>: also the mesh side, so the node gets a new identity, name, radio settings and admin password (<code>password</code>), like a fresh install. Either way it reboots into the <code>Tempest-GW-XXXX</code> set-up hotspot.</p></section>
 <footer><span id="ver">Tempest gateway</span> · Firmware update: <a href="/update">/update</a> · login <code>admin</code> / node admin password</footer>
+<div id="mapdlg" style="display:none;position:fixed;inset:0;z-index:40;background:rgba(0,0,0,.5);align-items:center;justify-content:center;padding:12px">
+<div style="background:var(--card);border-radius:10px;width:min(900px,100%);max-height:100%;display:flex;flex-direction:column;overflow:hidden">
+<div class="bar" style="margin:0;padding:10px 12px;flex-wrap:wrap"><input id="mapq" placeholder="Search a place" style="flex:1;min-width:160px"><button type="button" class="ghost" id="mapgo">Search</button>
+<button type="button" class="ghost" id="maplayer">Satellite</button></div>
+<div id="map" style="height:min(60vh,520px)"></div>
+<div class="bar" style="margin:0;padding:10px 12px;flex-wrap:wrap"><span id="mappos" class="note" style="flex:1;margin:0">Click the map to set the location.</span>
+<button type="button" class="ghost" id="mapcancel">Cancel</button><button type="button" id="mapuse" disabled>Use this spot</button></div></div></div>
 </main>
 <script>
 // Tooltips: a "?" after each label that has an entry here. Keys are the label's opening words;
@@ -192,10 +203,11 @@ const TIPS={
 'Coding rate':'Set by the preset. Change only if your local mesh uses something different.',
 'TX power':'Transmit power. Higher reaches farther; stay within your legal limit.',
 'Latitude':'Where the node shows on maps. Leave 0 to keep the location private.',
+'Path hash size':'How many bytes each repeater adds to a message\'s path. 1 byte works everywhere. 2 or 3 bytes avoid mix-ups in big meshes, but only use them if your area\'s repeaters support it.',
 'Longitude':'Where the node shows on maps. Leave 0 to keep the location private.',
-'Local advert':'How often to announce itself to nodes in direct range.',
-'Flood advert':'How often to announce itself across the whole mesh. Keep it rare (12 h or more) to save airtime.',
-'Guest password':'Lets anyone with it log in and read the weather telemetry.',
+'Local advert':'How often to announce itself to nodes in direct range. 0 = off.',
+'Flood advert':'How often to announce itself across the whole mesh. Keep it rare (12 h or more) to save airtime. 0 = off.',
+'Guest password':'Lets anyone with it log in and read the weather telemetry. Blank = no guest logins.',
 'New admin password':'For this page and full admin over the mesh. Blank keeps the current one. Also the set-up hotspot password if 8+ characters.',
 // wi-fi & time
 'Network name':'Your Wi-Fi network. 2.4 GHz only.',
@@ -206,20 +218,20 @@ const TIPS={
 'NTP server 2':'Backup time server.',
 // tempest
 'Listen for Tempest':'The Tempest hub broadcasts on your local network. The gateway must be on the same network.',
-'Base LPP channel':'Telemetry channel numbers start here. Leave at 10 unless something else uses those numbers.',
+'First LPP channel':'Tempest telemetry uses 7 channel numbers starting here. Leave at 10 unless something else uses them.',
 'Wind units':'Used on this page, the screen, replies and telemetry.',
 'Rain units':'Used on this page, the screen, replies and telemetry.',
 'Station elevation':'Height above sea level, to show sea-level pressure like forecasts do. 0 shows raw station pressure.',
-'Drop readings older':'Stop reporting Tempest values if no report arrives for this long.',
-'Guests get':'Off means only the admin can read the weather telemetry.',
+'Stale after':'Stop reporting Tempest values if no report arrives for this long.',
+'Guests see readings':'Lets guest logins read the weather and MQTT telemetry. Off = admin only.',
 // replies
 'Location name':'Starts each reply, so people can tell stations apart.',
 'Weather replies|Temperature':'Used on this page, the screen, replies and telemetry.',
 'Weather replies|Pressure':'Used on this page, the screen, replies and telemetry.',
-'Answer DMs':'Replies to logged-in users who message the node. Most phone apps can\'t message a sensor, so channel bots reach more people.',
+'Answer DMs':'Replies to logged-in users who message the node "wx", "weather" or a bot\'s trigger word. Most phone apps can\'t message a sensor, so channel bots reach more people.',
 'Enabled':'Turns this bot on.',
-'Channel (':'Where the bot listens and replies: #name for a hashtag channel, Public, or a name for a private channel (paste its key below).',
-'Private key':'From your app\'s channel share screen. Only for private channels.',
+'Weather replies|Channel':'Where the bot listens and replies: #name for a hashtag channel, Public, or a name for a private channel (paste its key below).',
+'Private key':'32 hex characters from your app\'s channel share screen. Blank for #hashtag channels and Public.',
 'Trigger word':'The bot answers messages starting with this word. "wx Coleman" only gets the station named Coleman.',
 'Reply region':'Limits how far the reply spreads. "Same as request" is right unless your mesh uses regions.',
 'Region name':'A region set up on your repeaters.',
@@ -227,9 +239,9 @@ const TIPS={
 'Only answer region':'Ignore requests sent without a region.',
 // screen
 'Info page':'How long the Wi-Fi and radio page shows after power-up or a PRG press.',
-'Each weather page':'Seconds per page while scrolling.',
-'Scroll for':'Then the screen turns off to save the display. Press PRG to wake it.',
-'Dimmed brightness':'Brightness while scrolling.',
+'Weather page':'Seconds per page while scrolling.',
+'Scroll for':'Then the screen turns off to save the display. Press PRG to wake it. 0 = never blank.',
+'Dimmed brightness':'Brightness while scrolling, 1–255. Full is 207.',
 // mqtt
 'Enable MQTT':'Connect to your broker to pull in extra values. Leave off if you don\'t use MQTT.',
 'MQTT broker|Host':'Your broker\'s address, e.g. 192.168.1.10.',
@@ -245,10 +257,10 @@ const TIPS={
 'Offset':'Then add this. 0 = unchanged.',
 // observer
 'Report received packets':'Turns on the observer. Each server below gets a copy of every packet this node hears.',
-'IATA code':'The 3-letter code of your nearest airport. Groups your node on the maps.',
-'Re-send status':'How often to tell the servers this observer is online.',
-'Owner public key':'Your companion\'s public key, to link this observer to your LetsMesh account.',
-'Owner email':'Links this observer to your LetsMesh account.',
+'IATA code':'The 3-letter code of your nearest airport, e.g. MBS. Groups your node on the maps.',
+'Status every':'How often to tell the servers this observer is online. 0 = only when it connects.',
+'Owner public key':'Optional. Your companion\'s public key, to link this observer to your LetsMesh account.',
+'Owner email':'Optional. Links this observer to your LetsMesh account.',
 'Packet observer|Enabled':'Send packets to this server.',
 'Preset':'Pick a known server and it fills in the rest. Custom for your own.',
 'Packet observer|Name':'Just a label for you.',
@@ -257,7 +269,7 @@ const TIPS={
 'Transport':'WSS and TLS are encrypted and need about 40 KB of memory each. TCP and WS need much less.',
 'WebSocket path':'The part of the address after the host, e.g. /mqtt.',
 'Login':'Token: signed with this node\'s key (LetsMesh, MeshMapper). Password: a normal username and password.',
-'Token audience':'Leave blank.',
+'Token audience':'Leave blank (uses the server name).',
 'Packet observer|Username':'Only for password logins.',
 'Packet observer|Password':'Only for password logins.',
 'Status topic':'Leave as is unless the server\'s instructions say otherwise.',
@@ -266,7 +278,7 @@ function tipFor(el){const t=(el.childNodes[0]&&el.childNodes[0].nodeType==3?el.c
  if(!t)return null;const sec=(el.closest('section')?.querySelector('h2')?.firstChild?.textContent||'').trim();
  if(/template/.test(t)&&el.tagName=='LABEL')return 'Write your own reply. Click a token to insert it; blank uses the default.';
  let best=null,bl=0;for(const k in TIPS){const [s2,l]=k.includes('|')?k.split('|'):[null,k];
-  if(s2&&s2!==sec)continue;if((t===l||(el.tagName!='H2'&&t.startsWith(l)))&&(l.length+(s2?100:0))>bl){best=TIPS[k];bl=l.length+(s2?100:0)}}return best}
+  if(s2&&s2!==sec)continue;const sc=(t===l?1000:0)+(s2?100:0)+l.length;if((t===l||(el.tagName!='H2'&&t.startsWith(l)))&&sc>bl){best=TIPS[k];bl=sc}}return best}
 function addTips(root){root.querySelectorAll('label:not([data-tipped]),h2:not([data-tipped]),th:not([data-tipped])').forEach(el=>{el.dataset.tipped=1;
  if(el.tagName=='LABEL'&&el.querySelector('input[type=checkbox]'))return addTipAfter(el,el.lastChild);const tip=tipFor(el);if(!tip)return;
  const i=document.createElement('span');i.className='tip';i.tabIndex=0;i.textContent='?';i.dataset.tip=tip;
@@ -339,8 +351,8 @@ async function preview(box){const ta=box.querySelector('[data-t]');try{const r=a
 function botHtml(b,i){return `<details class="slot" data-b="${i}"><summary><span class="dot ${b.enabled?'connected':''}"></span><span class="sn">${i+1}. <span class="bch">${esc(b.channel||'(no channel)')}</span></span>
  <span class="sh">trigger "<span class="btr">${esc(b.trigger)}</span>"</span><span class="st">${b.enabled?'on':'off'}</span></summary><div class="slotbody"><div class="form">
  <div class="chk"><input type="checkbox" data-k="enabled" id="be${i}" ${b.enabled?'checked':''}><label for="be${i}" style="margin:0;color:var(--ink)">Enabled</label></div>
- <div><label>Channel (#hashtag, Public, or a name)</label><input data-k="channel" maxlength="31" value="${esc(b.channel)}"></div>
- <div><label>Private key (32 hex, blank for #/Public)</label><input data-k="key_hex" maxlength="32" value="${esc(b.key_hex)}" autocomplete="off" spellcheck="false"></div>
+ <div><label>Channel</label><input data-k="channel" maxlength="31" value="${esc(b.channel)}"></div>
+ <div><label>Private key</label><input data-k="key_hex" maxlength="32" value="${esc(b.key_hex)}" autocomplete="off" spellcheck="false"></div>
  <div><label>Trigger word</label><input data-k="trigger" maxlength="15" value="${esc(b.trigger)}"></div>
  <div><label>Reply region</label><select data-k="scope_mode"><option value="0">Same as request</option><option value="1">Node default</option><option value="2">This region:</option><option value="3">No region</option></select></div>
  <div class="breg"><label>Region name</label><input data-k="region" maxlength="31" value="${esc(b.region)}" placeholder="e.g. us-mi"></div>
@@ -361,7 +373,7 @@ async function load(){
  const r=await fetch('/api/config');cfg=await r.json();types=cfg.types;
  for(const el of f.elements){if(!el.name||!(el.name in cfg))continue;
   if(el.type=='checkbox')el.checked=!!cfg[el.name];else el.value=cfg[el.name];}
- $('#wpset').textContent=cfg.wifi_pass_set?'(set)':'';$('#mpset').textContent=cfg.mqtt_pass_set?'(set)':'';
+ $('#wpset').textContent=cfg.wifi_pass_set?' (set)':'';$('#mpset').textContent=cfg.mqtt_pass_set?' (set)':'';
  $('#maps').innerHTML=cfg.maps.map(mapRow).join('');chmap();syncTz();buildBots();
 }
 f.tempest_channel.addEventListener('input',chmap);
@@ -409,8 +421,39 @@ function matchPreset(){const f=+mf.freq.value,b=+mf.bw.value,sf=+mf.sf.value,cr=
 ps.addEventListener('change',()=>{if(ps.value==='')return;const p=PRESETS[+ps.value];
  mf.freq.value=p[1].toFixed(3);setSel(mf.bw,p[2]);setSel(mf.sf,p[3]);setSel(mf.cr,p[4]);});
 ['freq','bw','sf','cr'].forEach(n=>mf[n].addEventListener('input',matchPreset));
+// ---- map picker
+let lmap=null,lmark=null,lbase=null,lsat=null,lsatLabels=null,lpick=null;
+function loadCss(h){const l=document.createElement('link');l.rel='stylesheet';l.href=h;document.head.appendChild(l)}
+function loadJs(h){return new Promise((ok,no)=>{const s=document.createElement('script');s.src=h;s.onload=ok;s.onerror=no;document.head.appendChild(s)})}
+function mapSet(ll){lpick=ll;if(lmark)lmark.setLatLng(ll);else lmark=L.circleMarker(ll,{radius:8,weight:3,color:'#fff',fillColor:'#e2775f',fillOpacity:1}).addTo(lmap);
+ $('#mappos').textContent=`${ll.lat.toFixed(5)}, ${ll.lng.toFixed(5)}`;$('#mapuse').disabled=false}
+$('#mapbtn').onclick=async()=>{const dlg=$('#mapdlg');dlg.style.display='flex';
+ if(!window.L){$('#mappos').textContent='Loading map…';
+  try{loadCss('https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css');await loadJs('https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js')}
+  catch(e){$('#mappos').textContent='The map needs internet on this computer or phone. Type the coordinates instead.';return}}
+ const lat=+mf.lat.value,lon=+mf.lon.value,has=lat||lon;
+ if(!lmap){lmap=L.map('map');
+  lbase=L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© OpenStreetMap'}).addTo(lmap);
+  lsat=L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',{maxZoom:19,attribution:'Imagery © Esri'});
+  lsatLabels=L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}',{maxZoom:19});
+  lmap.on('click',e=>mapSet(e.latlng))}
+ if(lmark){lmark.remove();lmark=null}lpick=null;$('#mapuse').disabled=true;
+ lmap.setView(has?[lat,lon]:[39,-95],has?14:4);if(has)mapSet(L.latLng(lat,lon));else $('#mappos').textContent='Click the map to set the location.';
+ setTimeout(()=>lmap.invalidateSize(),50)};
+$('#maplayer').onclick=()=>{if(!lmap)return;const sat=lmap.hasLayer(lsat);
+ if(sat){lsat.remove();lsatLabels.remove();lbase.addTo(lmap);$('#maplayer').textContent='Satellite'}
+ else{lbase.remove();lsat.addTo(lmap);lsatLabels.addTo(lmap);$('#maplayer').textContent='Map'}};
+async function mapSearch(){const q=$('#mapq').value.trim();if(!q||!lmap)return;
+ try{const r=await (await fetch('https://nominatim.openstreetmap.org/search?format=json&limit=1&q='+encodeURIComponent(q))).json();
+  if(!r.length){$('#mappos').textContent='Not found.';return}lmap.setView([+r[0].lat,+r[0].lon],14)}catch(e){$('#mappos').textContent='Search failed.'}}
+$('#mapgo').onclick=mapSearch;$('#mapq').addEventListener('keydown',e=>{if(e.key=='Enter'){e.preventDefault();mapSearch()}});
+$('#mapcancel').onclick=()=>$('#mapdlg').style.display='none';
+$('#mapdlg').addEventListener('click',e=>{if(e.target.id=='mapdlg')e.target.style.display='none'});
+$('#mapuse').onclick=()=>{if(!lpick)return;mf.lat.value=lpick.lat.toFixed(6);mf.lon.value=lpick.lng.toFixed(6);$('#mapdlg').style.display='none';
+ const m=$('#mmsg');m.className='';m.textContent='Location set. Click Apply mesh settings to save.'};
 async function loadMesh(){const m=await (await fetch('/api/mesh')).json();
  for(const el of mf.elements){if(!el.name||!(el.name in m))continue;
+  if(el.name=='path_hash_mode'){el.value=String(m.path_hash_mode);continue}
   if(el.tagName=='SELECT'){const v=String(+m[el.name]);for(const o of el.options)if(+o.text==+v)el.value=o.value}
   else el.value=el.name=='freq'?Number(m.freq).toFixed(3):m[el.name];}
  mf.admin_password.value='';matchPreset();}
@@ -441,7 +484,7 @@ function slotHtml(s,i){const pre=ocfg.presets.map((p,j)=>`<option value="${j}" $
  <div><label>Transport</label><select data-k="transport" data-fixed>${opt(TR,s.transport)}</select></div>
  <div><label>WebSocket path</label><input data-k="path" data-fixed maxlength="23" value="${esc(s.path)}"></div>
  <div><label>Login</label><select data-k="auth" data-fixed>${opt(AU,s.auth)}</select></div>
- <div><label>Token audience (blank = server)</label><input data-k="audience" data-fixed maxlength="63" value="${esc(s.audience)}"></div>
+ <div><label>Token audience</label><input data-k="audience" data-fixed maxlength="63" value="${esc(s.audience)}"></div>
  <div><label>Username</label><input data-k="username" maxlength="47" value="${esc(s.username)}"></div>
  <div><label>Password ${s.password_set?'(set)':''}</label><input data-k="password" type="password" maxlength="71" placeholder="leave blank to keep"></div>
  <div><label>Status topic</label><input data-k="topic_status" maxlength="95" value="${esc(s.topic_status)}" placeholder="${esc(ocfg.default_topic_status)}"></div>

@@ -65,6 +65,7 @@ nav button.on{color:var(--ink);border-color:var(--acc);font-weight:600}
 .acts{display:flex;flex-wrap:wrap;gap:4px}.acts button,button.sm{padding:3px 10px;font-size:13px}.acts input{width:80px;min-width:0;padding:3px 6px}
 .res{font-size:12px;color:var(--mute);min-height:1em}
 fieldset{border:1px solid var(--line);border-radius:8px;margin:14px 0 0;padding:10px 12px 12px}legend{font-size:13px;font-weight:600;padding:0 4px}
+.cmd{border-top:1px solid var(--line);padding:12px 0}.cmd:first-child{border-top:0;padding-top:2px}
 .checks{display:flex;flex-wrap:wrap;gap:6px 16px}
 button.del{border-color:var(--bad);background:none;color:var(--bad)}
 button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visible{outline:2px solid var(--acc);outline-offset:1px}
@@ -77,7 +78,7 @@ code{font:12.5px ui-monospace,Menlo,Consolas,monospace}
 <div class="tab" id="t-ents">
 <section><h2>Entities</h2>
 <div class="scroll"><table><thead><tr><th>Name</th><th>State</th><th>Test</th><th></th></tr></thead><tbody id="elist"></tbody></table></div>
-<div class="bar"><button type="button" id="hanew">Add from Home Assistant</button><button type="button" class="ghost" id="enew">Add a pin or MQTT topic</button><span class="note" id="ecount" style="margin:0"></span></div>
+<div class="bar"><button type="button" id="hanew">Add from Home Assistant</button><button type="button" class="ghost" id="enew">Add a pin or MQTT topic</button><button type="button" class="ghost" id="cnew" hidden>Combine entities</button><span class="note" id="ecount" style="margin:0"></span></div>
 </section>
 <section id="hap2" hidden><h2>Add from Home Assistant</h2>
 <div id="hasetup"><p class="note" style="margin-top:0">Connect to Home Assistant once, under Settings, and then you can pick entities here. No topics or automations needed.</p><div class="bar"><button type="button" id="hago">Go to settings</button></div></div>
@@ -92,8 +93,8 @@ code{font:12.5px ui-monospace,Menlo,Consolas,monospace}
 </section>
 <form id="ef" hidden><section><h2 id="etitle">Entity</h2>
 <div class="form">
-<div><label>Connected to</label><select name="source"><option value="ha">Home Assistant</option><option value="mqtt">An MQTT topic</option><option value="pin">A pin on this board</option></select></div>
-<div><label>Type</label><select name="type"><option>switch</option><option>lock</option><option>sensor</option><option>number</option><option>cover</option><option>button</option></select></div>
+<div><label>Connected to</label><select name="source"><option value="ha">Home Assistant</option><option value="mqtt">An MQTT topic</option><option value="pin">A pin on this board</option><option value="combo">Other entities, combined</option></select></div>
+<div id="tybox"><label>Type</label><select name="type"><option>switch</option><option>lock</option><option>sensor</option><option>number</option><option>cover</option><option>button</option></select></div>
 <div><label>Keyword (what people send)</label><input name="keyword" maxlength="15" autocapitalize="off" spellcheck="false" placeholder="shoplights" required></div>
 <div><label>Name (shown in replies)</label><input name="name" maxlength="23" placeholder="Shop lights"></div>
 </div>
@@ -111,6 +112,7 @@ code{font:12.5px ui-monospace,Menlo,Consolas,monospace}
 <div class="mq hq"><label>Units</label><input name="units" maxlength="7" placeholder="°F"></div>
 <div class="mq hq"><label>Decimals</label><select name="decimals"><option value="-1">As received</option><option>0</option><option>1</option><option>2</option><option>3</option></select></div>
 <div class="mq"><label>Mark as old after (min, 0 = never)</label><input name="stale_min" type="number" min="0" max="10080"></div>
+<div id="sfbox"><label>State comes from</label><select name="state_from"></select></div>
 <div><label>Who can read it</label><select name="read_level"></select></div>
 </div></fieldset>
 <fieldset id="ctl"><legend>Control</legend>
@@ -120,18 +122,21 @@ code{font:12.5px ui-monospace,Menlo,Consolas,monospace}
 <div><label>Who can control it</label><select name="write_level"></select></div>
 <div><label>Extra step</label><select name="guard"><option value="0">None</option><option value="1">PIN</option><option value="2">Confirm ("yes 42")</option></select></div>
 <div id="pinbox"><label>PIN, 4–8 digits <span id="pinset"></span></label><input name="pin" inputmode="numeric" maxlength="8" autocomplete="off"></div>
-<div class="mq hq"><label>Wait for confirmation (seconds)</label><input name="timeout_s" type="number" min="2" max="60"></div>
+<div class="mq hq" id="tmbox"><label>Wait for confirmation (seconds)</label><input name="timeout_s" type="number" min="2" max="60"></div>
 <div class="num"><label>Lowest number</label><input name="num_min" type="number" step="any"></div>
 <div class="num"><label>Highest number</label><input name="num_max" type="number" step="any"></div>
 <div class="num"><label>Number payload (blank = just the number)</label><input name="num_payload" maxlength="47" autocapitalize="off" spellcheck="false" placeholder='{"brightness":{value}}'></div>
 </div>
 <p class="note" id="wnote"></p></div></fieldset>
+<datalist id="stl2"></datalist><fieldset id="cset"><legend>Commands</legend><div id="cmds"></div>
+<div class="bar" style="margin-top:0"><button type="button" class="ghost sm" id="cadd">Add command</button></div>
+<p class="note">Leave a reply blank to answer with the state. {state} puts the state into your own words. If something goes wrong, people always get the standard message instead of yours.</p></fieldset>
 <fieldset id="peep"><legend>Listed people for this entity</legend><div class="checks" id="epeople"></div></fieldset>
 <fieldset id="vset"><legend id="vlegend">Values</legend><div class="scroll"><table><thead><tr><th>Word</th><th class="vp" id="vph">Payload to send</th><th>State when true</th><th class="vg">Extra step</th><th></th></tr></thead><tbody id="vals"></tbody></table></div>
 <div class="bar" style="margin-top:8px"><button type="button" class="ghost sm" id="vadd">Add value</button></div><p class="note" id="vnote"></p></fieldset>
-<fieldset><legend>Also show it</legend><div class="form">
+<fieldset><legend id="aslegend">Also show it</legend><div class="form">
 <div class="chk"><input type="checkbox" name="oled" id="eo"><label for="eo" style="margin:0;color:var(--ink)">On the screen</label></div>
-<div><label>In telemetry as</label><select name="lpp_type"><option value="none">Not in telemetry</option><option>temperature</option><option>humidity</option><option>pressure</option><option>voltage</option><option>current</option><option>power</option><option>energy</option><option>percentage</option><option>luminosity</option><option>analog</option><option>generic</option><option>distance</option><option>direction</option><option>concentration</option><option>switch</option></select></div>
+<div id="lppbox"><label>In telemetry as</label><select name="lpp_type"><option value="none">Not in telemetry</option><option>temperature</option><option>humidity</option><option>pressure</option><option>voltage</option><option>current</option><option>power</option><option>energy</option><option>percentage</option><option>luminosity</option><option>analog</option><option>generic</option><option>distance</option><option>direction</option><option>concentration</option><option>switch</option></select></div>
 <div id="lppch"><label>Telemetry channel (2–255)</label><input name="lpp_channel" type="number" min="0" max="255"></div>
 </div><p class="note" id="lppnote">Temperature is sent as °C and pressure as hPa; apps convert. Point the entity at a topic in those units.</p></fieldset>
 <div class="bar"><button type="submit">Save entity</button><button type="button" class="ghost" id="ecancel">Cancel</button><button type="button" class="del" id="edel">Delete</button><span id="emsg"></span></div>
@@ -256,13 +261,13 @@ async function status(){
  try{await loadEnts();if($('#t-log').classList.contains('on'))loadLog()}catch(e){}}
 
 // ---------- entity table ----------
-function stateHtml(e){return e.type=='button'?'<span class="old">–</span>':`<span class="state">${esc(e.state)}</span>${e.valid?` <span class="old">${age(e.age_s)}</span>`:''}`}
+function stateHtml(e){return !e.has_state?'<span class="old">–</span>':`<span class="state">${esc(e.state)}</span>${e.valid?` <span class="old">${age(e.age_s)}</span>`:''}`}
 function actsHtml(e){if(!e.writable)return '<span class="old">read-only</span>';
  return (e.words||[]).map(w=>`<button type="button" class="ghost" data-cmd="${esc(e.keyword+'.'+w)}">${esc(w)}</button>`).join('')+
  (e.type=='number'?`<input type="number" step="any" min="${e.min}" max="${e.max}" aria-label="${esc(e.name)} value" placeholder="${e.min}–${e.max}"><button type="button" class="ghost" data-num="${esc(e.keyword)}">set</button>`:'')}
 async function loadEnts(){ents=(await get('/api/entities')).entities;
  const s=JSON.stringify(ents.map(e=>[e.gpio,e.ha,e.i,e.keyword,e.name,e.words,e.writable,e.min,e.max,e.type]));
- if(s!=sig){sig=s;$('#elist').innerHTML=ents.map(e=>`<tr><td>${esc(e.name)}<br><span class="kw">${esc(e.keyword)}${e.gpio?` · GPIO ${e.gpio}`:e.ha?`<span class="src"> · ${esc(e.ha)}</span>`:''}</span></td><td id="st${e.i}"></td><td><div class="acts">${actsHtml(e)}</div><div class="res" id="rs${e.i}" role="status"></div></td><td><button type="button" class="ghost sm" data-edit="${e.i}">Edit</button></td></tr>`).join('')||'<tr><td colspan="4" class="old">None yet. Add something from Home Assistant to get started.</td></tr>';
+ if(s!=sig){sig=s;$('#cnew').hidden=!ents.some(e=>e.writable&&!e.parts);$('#elist').innerHTML=ents.map(e=>`<tr><td>${esc(e.name)}<br><span class="kw">${esc(e.keyword)}${e.parts?' · combined':e.gpio?` · GPIO ${e.gpio}`:e.ha?`<span class="src"> · ${esc(e.ha)}</span>`:''}</span></td><td id="st${e.i}"></td><td><div class="acts">${actsHtml(e)}</div><div class="res" id="rs${e.i}" role="status"></div></td><td><button type="button" class="ghost sm" data-edit="${e.i}">Edit</button></td></tr>`).join('')||'<tr><td colspan="4" class="old">None yet. Add something from Home Assistant to get started.</td></tr>';
   $$('#elist [data-edit]').forEach(b=>b.onclick=()=>edit(+b.dataset.edit));
   $$('#elist [data-cmd]').forEach(b=>b.onclick=()=>test(b,b.dataset.cmd));
   $$('#elist [data-num]').forEach(b=>b.onclick=()=>{const v=b.previousElementSibling.value;if(v!=='')test(b,b.dataset.num+'.'+v)});}
@@ -278,7 +283,30 @@ function valRow(v){const tr=document.createElement('tr');tr.innerHTML=`<td><inpu
  tr.querySelector('button').onclick=()=>{tr.remove();sync()};$('#vals').appendChild(tr)}
 const vals=()=>$$('#vals tr').map(tr=>{const g=k=>tr.querySelector(`[data-v=${k}]`);return{word:g('word').value.trim(),payload:g('payload').value.trim(),state:g('state').value.trim(),guarded:g('guarded').checked}});
 const same=(t)=>JSON.stringify(vals().map(v=>[v.word,v.payload,v.state]))==JSON.stringify(DEF[t].map(v=>v.slice(0,3)));
-function sync(){const pin=ef.source.value=='pin';
+// a combined entity's commands: each is a small card
+const runOpts=(sel,none)=>`<option value="">${none}</option>`+ents.filter(e=>e.writable&&!e.parts&&(!cur.used||e.i!=cur.i)).map(e=>`<optgroup label="${esc(e.name)}">${(e.words||[]).map(w=>{const v=e.keyword+'.'+w;return`<option ${v==sel?'selected':''}>${esc(v)}</option>`}).join('')}</optgroup>`).join('');
+let cid=0;
+function cmdCard(v){const d=document.createElement('div'),n=++cid,r=v.run||[],two=r.length>1;d.className='cmd';d.innerHTML=`<div class="form">
+<div><label for="cw${n}">People send</label><input id="cw${n}" data-c="word" maxlength="11" autocapitalize="off" spellcheck="false" value="${esc(v.word||'')}" placeholder="open"></div>
+<div><label for="cr${n}">It runs</label><select id="cr${n}" data-c="run">${runOpts(two?r[1]:r[0],'Pick a command')}</select></div>
+<div><label for="cf${n}">But first (optional)</label><select id="cf${n}" data-c="first">${runOpts(two?r[0]:'','Nothing')}</select></div>
+<div class="cst"><label for="ca${n}">Reply</label><select id="ca${n}" data-c="wait"><option value="1">Once the state says it's done</option><option value="0" ${v.wait===false?'selected':''}>Straight away</option></select></div>
+<div class="cst cdn"><label for="cd${n}">Done when the state says</label><input id="cd${n}" data-c="state" maxlength="23" list="stl2" autocapitalize="off" spellcheck="false" value="${esc(v.state||'')}"></div>
+<div><label for="cp${n}">Reply text (optional)</label><input id="cp${n}" data-c="payload" maxlength="47" value="${esc(v.payload||'')}"></div>
+<div class="chk cg"><input type="checkbox" data-c="guarded" id="cg${n}" ${v.guarded?'checked':''}><label for="cg${n}" style="margin:0;color:var(--ink)">Needs the extra step</label></div></div>
+<button type="button" class="ghost sm" style="margin-top:8px">Remove</button>`;d.querySelector('button').onclick=()=>{d.remove();sync()};$('#cmds').appendChild(d)}
+const cmds=()=>$$('#cmds .cmd').map(d=>{const g=k=>d.querySelector(`[data-c=${k}]`),w=g('word').value.trim().toLowerCase(),wait=ef.state_from.value!='-1'&&g('wait').value=='1';return{word:w,run:[g('first').value,g('run').value].filter(Boolean),wait,state:wait?g('state').value.trim():'',payload:g('payload').value.trim(),guarded:g('guarded').checked,main:g('run').value}});
+$('#cadd').onclick=()=>{cmdCard({});sync()};
+$('#cnew').onclick=()=>edit(-1,true);
+function sync(){const combo=ef.source.value=='combo';if(combo)syncCombo();else syncOne();
+ $('#cset').hidden=$('#sfbox').hidden=!combo;$('#tybox').hidden=$('#lppbox').hidden=combo;$('#stset').hidden=combo?false:$('#stset').hidden}
+function syncCombo(){const has=ef.state_from.value!='-1',src=ents.find(e=>e.i==ef.state_from.value);
+ $('#pinset2').hidden=$('#vset').hidden=true;$('#ctl').hidden=$('#ctlbody').hidden=false;$$('.mq,.num').forEach(x=>x.style.display='none');$('#lppch').style.display=$('#lppnote').style.display='none';
+ $('#stl2').innerHTML=[...new Set(((src||{}).states||[]).map(x=>x.toLowerCase()))].map(x=>`<option value="${esc(x)}">`).join('');
+ const cs=$$('#cmds .cmd');let waits=false;cs.forEach(d=>{const w=has&&d.querySelector('[data-c=wait]').value=='1';waits=waits||w;d.querySelectorAll('.cst').forEach(x=>x.style.display=has?'':'none');d.querySelector('.cdn').style.display=w?'':'none';d.querySelector('.cg').style.display=ef.guard.value=='0'?'none':''});
+ $('#tmbox').style.display=waits?'':'none';$('#cadd').disabled=cs.length>=6;$('#pinbox').style.display=ef.guard.value=='1'?'':'none';
+ $('#peep').hidden=!(people.length&&(ef.read_level.value=='2'||ef.write_level.value=='2'));wnote()}
+function syncOne(){const pin=ef.source.value=='pin';
  [...ef.type.options].forEach(o=>{o.disabled=o.hidden=pin&&!['switch','button','sensor'].includes(o.text)});if(ef.type.selectedOptions[0]?.disabled)ef.type.value='switch';
  const t=ef.type.value,sensor=t=='sensor',w=(pin||ef.writable.checked)&&!sensor;
  $('#pinset2').hidden=!pin;const hs=ef.source.value=='ha';$$('.mq').forEach(x=>x.style.display=pin||(hs&&!x.classList.contains('hq'))?'none':'');
@@ -295,28 +323,34 @@ function sync(){const pin=ef.source.value=='pin';
  $('#vadd').disabled=$$('#vals tr').length>=6;
  $('#vlegend').textContent=sensor?'Rename states (optional)':t=='number'?'Named values (optional)':'Values';
  $('#vnote').textContent=pin&&!sensor?'Tick the ones that need the extra step.':sensor?'Example: word "open", state "on" makes a door sensor reply OPEN instead of ON.':w?'The state column is what the thing reports once it worked; that\'s how a command gets confirmed. * accepts any update. Blank matches the word or payload.':'';
- const n={0:'For anyone on a channel whose bot offers this and allows control, and anyone logged in to the node. On a private channel, that means whoever has its key. Add a PIN or confirm step for anything that matters. Everyone on the channel can read a PIN sent there.',
+ wnote()}
+function wnote(){const n={0:'For anyone on a channel whose bot offers this and allows control, and anyone logged in to the node. On a private channel, that means whoever has its key. Add a PIN or confirm step for anything that matters. Everyone on the channel can read a PIN sent there.',
   1:'Works by DM or Command Line only. Channels can\'t control it.',2:'Works by DM or Command Line only. Channels can\'t control it: a channel message doesn\'t prove who sent it.'+(people.length?'':' Nobody is listed yet, so admins only.'),3:'Works from an admin\'s Command Line or DM only. Channels can\'t control it.'};
  $('#wnote').textContent=n[ef.write_level.value]}
 // choosing an extra step protects something: with nothing ticked it would silently do nothing
-const guardAll=()=>{const c=$$('#vals [data-v=guarded]');if(ef.guard.value!='0'&&c.length&&!c.some(x=>x.checked))c.forEach(x=>x.checked=true)};
-ef.addEventListener('change',e=>{if(e.target==ef.guard)guardAll();if(e.target==ef.source){if(ef.source.value=='pin'&&!ef.gpio.value)ef.gpio.value=[...ef.gpio.options].map(o=>o.text).find(g=>!ents.some(x=>x.gpio==g))||'';sync();if(!cur.used&&ef.source.value=='pin'){ef.pin_low.value=ef.type.value=='sensor'?'1':'0'}setVals()}
+const guardAll=()=>{const c=$$(ef.source.value=='combo'?'#cmds [data-c=guarded]':'#vals [data-v=guarded]');if(ef.guard.value!='0'&&c.length&&!c.some(x=>x.checked))c.forEach(x=>x.checked=true)};
+ef.addEventListener('change',e=>{if(e.target==ef.guard)guardAll();if(e.target==ef.source&&ef.source.value=='combo'){newCombo();sync();return}if(e.target==ef.source){if(ef.source.value=='pin'&&!ef.gpio.value)ef.gpio.value=[...ef.gpio.options].map(o=>o.text).find(g=>!ents.some(x=>x.gpio==g))||'';sync();if(!cur.used&&ef.source.value=='pin'){ef.pin_low.value=ef.type.value=='sensor'?'1':'0'}setVals()}
  if(e.target==ef.type){if(ef.source.value=='pin'){ef.pin_low.value=ef.type.value=='sensor'?'1':'0';setVals()}const t=ef.type.value;if(!cur.used||!$$('#vals tr').length||Object.keys(DEF).some(same)){$('#vals').innerHTML='';DEF[t].forEach(valRow);ef.guard.value=t=='lock'&&ef.guard.value=='0'?'2':ef.guard.value;ef.timeout_s.value=DEFTIME[t]||8}
  if(!cur.used)ef.writable.checked=t!='sensor'}sync()});
 function setVals(){const t=ef.type.value;if(ef.source.value=='pin'){$('#vals').innerHTML='';({switch:[['on','','on'],['off','','off']],button:[['press','','press']],sensor:[]}[t]||[]).forEach(valRow)}else if(Object.keys(DEF).includes(t)){$('#vals').innerHTML='';DEF[t].forEach(valRow)}}
 let cmdTouched=false;ef.cmd_topic.addEventListener('input',()=>cmdTouched=true);
 ef.keyword.addEventListener('input',()=>{if(!cmdTouched&&!cur.used&&ef.source.value!='ha')ef.cmd_topic.value=ef.keyword.value?`${cfg.base_topic}/set/${ef.keyword.value.toLowerCase()}`:''});
-async function edit(i){$('#hap2').hidden=true;await loadPeople();cur=await get('/api/entity?i='+i);cmdTouched=false;
+// first guess for a new one: entities called "open" and "close" become those commands
+function newCombo(){if($$('#cmds .cmd').length)return;ef.timeout_s.value=30;const l=ents.filter(e=>['open','close','stop','on','off','up','down','lock','unlock','start'].includes(e.keyword)&&e.writable&&!e.parts&&(e.words||[]).length);
+ (l.length?l.slice(0,6).map(e=>({word:e.keyword,run:[e.keyword+'.'+e.words[0]]})):[{}]).forEach(cmdCard)}
+async function edit(i,combo){$('#hap2').hidden=true;await loadPeople();cur=await get('/api/entity?i='+i);cmdTouched=false;
+ $('#cmds').innerHTML='';ef.state_from.innerHTML='<option value="-1">Nothing, it has no state</option>'+ents.filter(e=>e.has_state&&!e.parts&&e.i!=(cur.used?cur.i:-1)).map(e=>`<option value="${e.i}">${esc(e.name)} (${esc(e.keyword)})</option>`).join('');if(combo)cur.source='combo';
  for(const el of ef.elements){if(!el.name||!(el.name in cur))continue;if(el.type=='checkbox')el.checked=!!cur[el.name];else el.value=cur[el.name]}
  ef.pin.value='';$('#pinset').textContent=cur.pin_set?'(set, blank keeps it)':'';
  $('#epeople').innerHTML=people.map(p=>`<label class="chk"><input type="checkbox" data-p="${p.i}" ${cur.people>>p.i&1?'checked':''}>${esc(p.name)}</label>`).join('');
- $('#vals').innerHTML='';(cur.used?cur.values.map(v=>[v.word,v.payload,v.state,v.guarded]):DEF.switch).forEach(valRow);
- if(!cur.used)ef.writable.checked=true;$('#etitle').textContent=cur.used?'Edit '+cur.name:'New entity';$('#edel').hidden=!cur.used;
+ if(cur.source=='combo'){if(cur.used)cur.values.forEach(cmdCard);else newCombo()}
+ $('#vals').innerHTML='';(cur.used&&cur.source!='combo'?cur.values.map(v=>[v.word,v.payload,v.state,v.guarded]):DEF.switch).forEach(valRow);
+ if(!cur.used)ef.writable.checked=true;$('#etitle').textContent=cur.used?'Edit '+cur.name:combo?'Combine entities':'New entity';$('#edel').hidden=!cur.used;
  say('#emsg',null,'');sync();ef.hidden=false;ef.scrollIntoView({behavior:'smooth'});ef.keyword.focus({preventScroll:true})}
 $('#enew').onclick=()=>edit(-1);$('#ecancel').onclick=()=>ef.hidden=true;$('#vadd').onclick=()=>{valRow(['','','']);sync()};
 ef.addEventListener('submit',async e=>{e.preventDefault();const b={i:cur.used?cur.i:-1,used:true};
  for(const el of ef.elements){if(!el.name)continue;b[el.name]=el.type=='checkbox'?el.checked:(el.type=='number'||(el.tagName=='SELECT'&&/^-?\d+$/.test(el.value)))?Number(el.value):el.value.trim()}
- if(b.source=='pin')b.writable=b.type!='sensor';b.values=vals();let m=cur.people;$$('#epeople [data-p]').forEach(c=>{m=c.checked?m|1<<c.dataset.p:m&~(1<<c.dataset.p)});b.people=m;
+ if(b.source=='pin')b.writable=b.type!='sensor';b.values=vals();if(b.source=='combo'){b.values=cmds();const x=b.values.find(v=>v.word&&!v.main)||b.values.find(v=>!v.word&&v.main);if(x){say('#emsg',false,x.word?`Pick what "${x.word}" runs`:`Fill in what people send for ${x.main}`);return}}let m=cur.people;$$('#epeople [data-p]').forEach(c=>{m=c.checked?m|1<<c.dataset.p:m&~(1<<c.dataset.p)});b.people=m;
  say('#emsg',null,'Saving…');const r=await post('/api/entity',b);if(r.ok){ef.hidden=true;loadEnts()}else say('#emsg',false,r.error||'Save failed')});
 $('#edel').onclick=async()=>{if(!confirm(`Delete ${cur.name}? It also comes off every channel bot.`))return;const r=await post('/api/entity',{i:cur.i,used:false});if(r.ok){ef.hidden=true;loadEnts()}else say('#emsg',false,r.error)};
 
@@ -387,7 +421,7 @@ function botHtml(b,i){return `<details class="slot" data-b="${i}"><summary><span
  <div class="bar"><button type="button" class="bsave">Save bot</button><span class="bmsg" id="bm${i}"></span></div></div></details>`}
 // the messages this bot will answer, from what's ticked right now
 function says(q,on){const L=[],ctl=q('can_control').checked,pub=q('channel').value.trim().toLowerCase()=='public'&&!q('key_hex').value;
- on.forEach(e=>{const rd=e.read==0&&e.type!='button',wr=ctl&&!pub&&e.writable&&e.write==0;
+ on.forEach(e=>{const rd=e.read==0&&e.has_state,wr=ctl&&!pub&&e.writable&&e.write==0;
   if(rd)L.push([[e.keyword],`${e.name}: tells you the state`]);
   if(wr){const w=(e.words||[]).map(x=>e.keyword+'.'+x);if(e.type=='number')w.push(e.keyword+'.'+e.min);
    L.push([w,`${e.name}: controls it`+(e.type=='number'?` (numbers ${e.min} to ${e.max})`:'')+(e.guard==1?', and may ask for the PIN':e.guard==2?', and may ask to confirm':'')])}});
@@ -401,6 +435,7 @@ function wireBot(d){const i=+d.dataset.b,q=k=>d.querySelector(`[data-k=${k}]`),t
   const nr=on.filter(e=>e.read>0).map(e=>e.name);if(nr.length)w.push(`Not readable here ("Who can read it" isn't Anyone): ${nr.join(', ')}.`);
   if(!q('can_control').checked&&on.some(e=>e.writable))w.push('People can only read here. To let them switch things, tick "Allow control from this channel".');
   if(q('can_control').checked){const nw=on.filter(e=>e.writable&&e.write>0).map(e=>e.name);if(nw.length)w.push(`Not controllable here ("Who can control it" isn't Anyone): ${nw.join(', ')}.`);
+   on.filter(e=>e.parts).forEach(c=>{const d=on.filter(e=>c.parts.includes(e.i)&&e.write==0).map(e=>e.keyword);if(d.length)w.push(`${d.join(' and ')} can also be used directly here. Untick ${d.length>1?'them':'it'} to leave ${c.keyword} as the only way.`)});
    if(q('channel').value.startsWith('#')&&!q('key_hex').value)w.push('Anyone who guesses this hashtag gets control. A private channel is safer.')}
   d.querySelector('.bwarn').textContent=w.join(' ');
   d.querySelector('.bsays').innerHTML=says(q,on).map(([a,t])=>`<tr><td>${a.map(x=>`<code>${esc(x)}</code>`).join(' &nbsp;')}</td><td>${esc(t)}</td></tr>`).join('');

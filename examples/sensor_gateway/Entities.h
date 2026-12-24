@@ -12,7 +12,7 @@
 #define ENT_VALUES  6
 
 enum EntityType : uint8_t { ENT_SWITCH = 0, ENT_LOCK, ENT_SENSOR, ENT_NUMBER, ENT_COVER, ENT_BUTTON, ENT_TYPE_COUNT };
-enum EntitySource : uint8_t { SRC_MQTT = 0, SRC_PIN, SRC_HA };
+enum EntitySource : uint8_t { SRC_MQTT = 0, SRC_PIN, SRC_HA, SRC_COMBO };
 enum GuardMode  : uint8_t { GUARD_NONE = 0, GUARD_PIN, GUARD_CONFIRM };
 
 // LPP types an entity can be reported as in telemetry
@@ -27,6 +27,14 @@ struct EntityValue {
   char    payload[48];   // what goes to the command topic: "ON", {"state":"ON"}
   char    state[24];     // what the state topic says when it worked; "*" = any update; blank = word or payload
   uint8_t guarded;       // needs the PIN / confirm step
+};
+
+// Combined entities (SRC_COMBO) have no wiring: each word runs commands of other entities, and the state is
+// another entity's. In EntityValue, `payload` is then the reply (blank = the state) and `state` what "done" looks like.
+#define COMBO_STEPS  2
+struct ComboStep {
+  uint8_t ent1;          // entity slot + 1, 0 = none
+  char    word[12];
 };
 
 struct Entity {
@@ -63,6 +71,10 @@ struct Entity {
   uint8_t  _pad2;
   uint16_t auto_off_s;    // switch: turns itself off again (0 = never)
   uint16_t pulse_ms;      // button
+  // since 0.3.0: combined entities. Zero has to mean "none": older files are shorter
+  uint8_t   state_from;   // entity slot + 1 whose state this shows
+  uint8_t   no_wait;      // bit per value: answer straight away instead of waiting for the state
+  ComboStep steps[ENT_VALUES][COMBO_STEPS];
   // ---- append new fields below ----
 };
 
@@ -113,13 +125,24 @@ public:
   static bool matches(const Entity& e, const EntityState& s, const EntityValue* v, bool is_number, float number);
   static const EntityValue* findValue(const Entity& e, const char* word);
   static const char* typeName(uint8_t t);
-  static bool hasState(const Entity& e) { return e.source == SRC_MQTT ? e.state_topic[0] != 0 : e.type != ENT_BUTTON; }
+  static bool hasState(const Entity& e) {
+    return e.source == SRC_MQTT ? e.state_topic[0] != 0 : e.source == SRC_COMBO ? e.state_from != 0 : e.type != ENT_BUTTON;
+  }
+  // combined entity i: does the state it shows say value v is done?
+  bool comboDone(int i, const EntityValue& v, bool no_wait) const;
+  bool stateLinkUp(int i) const;
+  uint32_t stateUpdates(int i) const;
+  // one command of entity i, without copying the whole entity (1 KB) onto the mesh loop's stack
+  bool command(int i, const char* word, uint8_t& source, EntityValue& v, char* keyword, size_t sz) const;
 
 private:
   Entity*     _e = nullptr;     // heap, so it isn't in every build's static RAM
   EntityState _s[GW_ENTITIES];
   void format(int i, char* out, size_t sz, bool with_age) const;
   bool applyHa(Entity& e, String& err);
+  bool applyCombo(int i, Entity& e, JsonDocument& d, String& err);
+  bool stillFits(int i, const Entity& e, String& err) const;   // combined entities that use i can still do so
+  int  stateSlot(int i) const { return _e[i].source == SRC_COMBO && _e[i].state_from ? _e[i].state_from - 1 : i; }
   void setState(int i, const char* text);
   char        _ha_attr[GW_ENTITIES][16];     // last attribute value, for when only the state changes
   uint32_t    _ha_special = 0;               // entities showing "off" / "unavailable" instead of their attribute

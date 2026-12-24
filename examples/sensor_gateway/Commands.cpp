@@ -11,6 +11,7 @@ Commands commands;
 #define CONFIRM_WINDOW_MS   60000UL
 #define ALREADY_WAIT_MS     1500UL    // it was in that state already: give it this long to object
 #define QUEUE_LIMIT_MS      3000UL    // not handed to the broker by then: give up, never send late
+#define CHILD_WAIT_MS       5000UL    // Home Assistant took a part of a combined command but hasn't said "done"
 #define BUTTON_TYPE(e)      ((e).type == ENT_BUTTON)
 
 static bool linkUp(uint8_t source) { return source == SRC_HA ? ha.connected() : mqttc.connected(); }
@@ -246,6 +247,8 @@ CmdResult Commands::set(const Requester& r, const ReplyTo& to, int idx, const ch
     return CMD_REPLY;
   }
 
+  if (e.source == SRC_COMBO) return startCombo(r, to, idx, e, *v, what, reply, sz) ? CMD_PENDING : CMD_REPLY;
+
   if (e.source == SRC_PIN) {       // right here, no network involved
     bool ok = pins.write(idx, value);
     accessLog.add(r, what, ok ? LOG_DONE : LOG_NOT_SENT);
@@ -263,7 +266,7 @@ CmdResult Commands::set(const Requester& r, const ReplyTo& to, int idx, const ch
 
   GwLock l;
   int slot = -1;
-  for (int i = 0; i < 6; i++) {
+  for (int i = 0; i < JOBS; i++) {
     if (_jobs[i].state == JOB_FREE) { if (slot < 0) slot = i; }
     else if (_jobs[i].state != JOB_DONE && _jobs[i].ent == idx) { snprintf(reply, sz, "%s: still busy with the last command", e.name); return CMD_REPLY; }
   }
@@ -289,6 +292,7 @@ CmdResult Commands::set(const Requester& r, const ReplyTo& to, int idx, const ch
   j.to = to;
   j.since = millis();
   j.log_id = accessLog.add(r, what, LOG_SENT);
+  j.ticket = _next_ticket++;
   j.state = JOB_QUEUED;
   return CMD_PENDING;
 }
@@ -299,14 +303,151 @@ void Commands::finish(Job& j, LogResult res, const char* text) {   // lock held
   if (j.state == JOB_DONE || j.state == JOB_FREE) return;
   copyStr(j.reply, sizeof(j.reply), text);
   j.state = JOB_DONE;
-  accessLog.update(j.log_id, res);
+  j.result = res;
+  if (!j.parent1) accessLog.update(j.log_id, res);
+}
+
+/* ------------------------------------------------------------------ combined entities */
+
+Commands::Job* Commands::parentOf(const Job& j) {      // null = gone or replaced meanwhile
+  Job& p = _jobs[j.parent1 - 1];
+  return p.state == JOB_STEPS && p.ticket == j.parent_ticket ? &p : nullptr;
+}
+
+Commands::Job* Commands::freeJob() {
+  for (Job& j : _jobs) if (j.state == JOB_FREE) { memset(&j, 0, sizeof(j)); j.ticket = _next_ticket++; return &j; }
+  return nullptr;
+}
+
+// false = refused, reply says why
+bool Commands::startCombo(const Requester& r, const ReplyTo& to, int idx, const Entity& e, const EntityValue& v, const char* what, char* reply, size_t sz) {
+  const int k = &v - e.values;
+  GwLock l;
+  // everything it needs has to be reachable before the first part moves
+  for (const ComboStep& s : e.steps[k]) {
+    uint8_t source;
+    EntityValue pv;
+    char kw[16];
+    if (!s.ent1) continue;
+    if (!entities.command(s.ent1 - 1, s.word, source, pv, kw, sizeof(kw))) {
+      accessLog.add(r, what, LOG_NOT_SENT);
+      snprintf(reply, sz, "%s: NOT sent, check its settings", e.name);
+      return false;
+    }
+    if (source != SRC_PIN && !linkUp(source)) {
+      accessLog.add(r, what, LOG_NOT_SENT);
+      snprintf(reply, sz, "%s: %s", e.name, notSent(source));
+      return false;
+    }
+  }
+  int free = 0;
+  for (Job& j : _jobs) free += j.state == JOB_FREE;
+  if (free < 2) { copyStr(reply, sz, "Busy, try again"); return false; }    // itself and one part at a time
+  for (Job& j : _jobs) {
+    if (j.ent != idx || !j.combo || j.state == JOB_FREE || j.state == JOB_DONE) continue;
+    if (j.state == JOB_STEPS) { snprintf(reply, sz, "%s: still busy with the last command", e.name); return false; }
+    char m[80];                             // only waiting to see it happen: the new command counts, so "stop" always works
+    snprintf(m, sizeof(m), "\"%s\" replaced by \"%s\"", j.value.word, v.word);
+    finish(j, LOG_UNCONFIRMED, m);
+  }
+  Job& j = *freeJob();
+  j.combo = true;
+  j.ent = idx;
+  j.timeout_s = e.timeout_s;
+  j.source = SRC_COMBO;
+  j.value = v;
+  j.no_wait = (e.no_wait & (1 << k)) || !Entities::hasState(e);
+  j.any_update = !strcmp(v.state, "*");
+  j.already = !j.no_wait && !j.any_update && entities.comboDone(idx, v, false);
+  memcpy(j.steps, e.steps[k], sizeof(j.steps));
+  copyStr(j.keyword, sizeof(j.keyword), e.keyword);
+  j.updates = entities.stateUpdates(idx);
+  j.who = r;
+  j.to = to;
+  j.since = millis();
+  j.log_id = accessLog.add(r, what, LOG_SENT);
+  j.state = JOB_STEPS;
+  return true;
+}
+
+void Commands::comboOk(Job& j, LogResult res) {       // it worked: their words, or the state
+  char st[64];
+  bool known = entities.stateText(j.ent, st, sizeof(st));
+  const char* t = j.value.payload;
+  if (!t[0]) { finish(j, res, j.no_wait || !known ? "sent" : st); return; }
+  char m[80];
+  const char* p = strstr(t, "{state}");
+  if (p) snprintf(m, sizeof(m), "%.*s%s%s", (int)(p - t), t, known ? st : "?", p + 7); else copyStr(m, sizeof(m), t);
+  j.whole = true;
+  finish(j, res, m);
+}
+
+void Commands::runCombo(Job& j) {      // called every loop while it's active, lock held
+  if (j.state == JOB_STEPS) {
+    for (Job& c : _jobs) if (c.state != JOB_FREE && c.parent1 && parentOf(c) == &j) {
+      if (c.state != JOB_DONE) return;                 // this part is still on its way
+      bool ok = c.result == LOG_SENT || c.result == LOG_CONFIRMED;
+      if (!ok) {
+        char m[80];
+        snprintf(m, sizeof(m), j.step ? "only partly done, then: %s" : "%s", c.reply);
+        finish(j, j.step ? LOG_UNCONFIRMED : (LogResult)c.result, m);
+      }
+      c.state = JOB_FREE;
+      j.step++;
+      if (!ok) return;
+    }
+    while (j.step < COMBO_STEPS && !j.steps[j.step].ent1) j.step++;
+    if (j.step < COMBO_STEPS) {
+      const ComboStep& s = j.steps[j.step];
+      uint8_t source = SRC_PIN;
+      EntityValue v;
+      char kw[16];
+      bool ok = entities.command(s.ent1 - 1, s.word, source, v, kw, sizeof(kw));
+      if (ok && source == SRC_PIN && pins.write(s.ent1 - 1, s.word)) { j.step++; return; }
+      if (!ok || source == SRC_PIN) { finish(j, j.step ? LOG_UNCONFIRMED : LOG_NOT_SENT, j.step ? "only partly done, check it" : "NOT sent, check its settings"); return; }
+      Job* c = freeJob();
+      if (!c) { if (millis() - j.since > QUEUE_LIMIT_MS) finish(j, j.step ? LOG_UNCONFIRMED : LOG_NOT_SENT, j.step ? "only partly done, check it" : "NOT sent, busy"); return; }
+      c->ent = s.ent1 - 1;
+      c->source = source;
+      c->value = v;
+      copyStr(c->keyword, sizeof(c->keyword), kw);
+      copyStr(c->payload, sizeof(c->payload), v.payload);
+      c->parent1 = &j - _jobs + 1;
+      c->parent_ticket = j.ticket;
+      c->since = millis();
+      c->state = JOB_QUEUED;
+      return;
+    }
+    // every part is sent
+    if (j.no_wait) { comboOk(j, LOG_SENT); return; }
+    j.since = millis();
+    j.state = JOB_SENT;
+  }
+  if (j.state != JOB_SENT) return;
+  bool fresh = entities.stateUpdates(j.ent) != j.updates, done = j.any_update ? fresh : entities.comboDone(j.ent, j.value, false);
+  if (!done) j.already = false;                        // it moved away from the state we wanted
+  uint32_t t = millis() - j.since;
+  char st[64], m[80];
+  if (done && (!j.already || fresh)) { comboOk(j, LOG_CONFIRMED); return; }
+  bool down = !entities.stateLinkUp(j.ent);
+  if (j.already && !down) {
+    if (t <= ALREADY_WAIT_MS) return;
+    entities.stateText(j.ent, st, sizeof(st));
+    snprintf(m, sizeof(m), "sent, it already said %s", st);
+    finish(j, LOG_SENT, m);
+  } else if (down || t > (uint32_t)j.timeout_s * 1000UL) {      // no point waiting for a state that can't arrive
+    bool known = entities.stateText(j.ent, st, sizeof(st), true);
+    snprintf(m, sizeof(m), known ? "sent but NOT confirmed, still says %s" : "sent but NOT confirmed", st);
+    finish(j, LOG_UNCONFIRMED, m);
+  }
 }
 
 bool Commands::takePublish(uint8_t source, int& job, char* topic, size_t tsz, char* payload, size_t psz) {
   GwLock l;
-  for (int i = 0; i < 6; i++) {
+  for (int i = 0; i < JOBS; i++) {
     Job& j = _jobs[i];
     if (j.state != JOB_QUEUED || j.source != source) continue;
+    if (j.parent1 && !parentOf(j)) { j.state = JOB_FREE; continue; }
     Entity e;
     EntityState s;
     if (!entities.get(j.ent, e, &s) || strcmp(e.keyword, j.keyword) != 0) { finish(j, LOG_NOT_SENT, "not sent"); continue; }
@@ -327,16 +468,23 @@ void Commands::published(int job, bool ok) {
   if (j.state != JOB_PUBLISHING) return;
   j.since = millis();
   if (!ok) finish(j, LOG_NOT_SENT, notSent(j.source));
+  else if (j.parent1 && j.source == SRC_HA) j.state = JOB_SENT;      // accepted() or refused() follows
   else if (!j.has_state) finish(j, LOG_SENT, "sent");
   else j.state = JOB_SENT;
 }
 
-uint32_t Commands::ticket(int job) { GwLock l; return _jobs[job].log_id; }
+uint32_t Commands::ticket(int job) { GwLock l; return _jobs[job].ticket; }
+
+void Commands::accepted(int job, uint32_t t) {
+  GwLock l;
+  Job& j = _jobs[job];
+  if (j.parent1 && j.ticket == t && (j.state == JOB_SENT || j.state == JOB_PUBLISHING)) finish(j, LOG_SENT, "sent");
+}
 
 void Commands::refused(int job, uint32_t t, const char* why) {
   GwLock l;
   Job& j = _jobs[job];
-  if (j.log_id != t || (j.state != JOB_SENT && j.state != JOB_PUBLISHING)) return;
+  if (j.ticket != t || (j.state != JOB_SENT && j.state != JOB_PUBLISHING)) return;
   char m[80];
   snprintf(m, sizeof(m), "Home Assistant refused: %s", why);
   utf8Trim(m, sizeof(m) - 1);
@@ -344,9 +492,9 @@ void Commands::refused(int job, uint32_t t, const char* why) {
 }
 
 void Commands::onState(int ent, const Entity& e, const EntityState& s) {
-  for (int i = 0; i < 6; i++) {
+  for (int i = 0; i < JOBS; i++) {
     Job& j = _jobs[i];
-    if (j.state != JOB_SENT || j.ent != ent) continue;
+    if (j.state != JOB_SENT || j.ent != ent || j.combo || j.parent1) continue;
     if (j.any_update || Entities::matches(e, s, j.is_number ? nullptr : &j.value, j.is_number, j.number)) {
       char st[64];
       entities.stateText(ent, st, sizeof(st));
@@ -357,19 +505,25 @@ void Commands::onState(int ent, const Entity& e, const EntityState& s) {
 
 void Commands::cancelEntity(int ent) {
   GwLock l;
-  for (int i = 0; i < 6; i++) if (_jobs[i].ent == ent && _jobs[i].state != JOB_FREE)
-    finish(_jobs[i], _jobs[i].state == JOB_SENT ? LOG_UNCONFIRMED : LOG_NOT_SENT, "settings changed, check it");
+  for (int i = 0; i < JOBS; i++) if (_jobs[i].ent == ent && _jobs[i].state != JOB_FREE)
+    finish(_jobs[i], _jobs[i].state == JOB_SENT || _jobs[i].state == JOB_STEPS ? LOG_UNCONFIRMED : LOG_NOT_SENT, "settings changed, check it");
   for (int i = 0; i < 4; i++) if (_pend[i].ent == ent) _pend[i].used = false;
 }
 
 bool Commands::poll(Requester& r, ReplyTo& to, char* reply, size_t sz) {
   GwLock l;
-  for (int i = 0; i < 6; i++) {
+  for (int i = 0; i < JOBS; i++) {
     Job& j = _jobs[i];
     if (j.state == JOB_FREE) continue;
     uint32_t t = millis() - j.since;
     if (j.state == JOB_QUEUED && t > QUEUE_LIMIT_MS) finish(j, LOG_NOT_SENT, notSent(j.source));
-    if (j.state == JOB_SENT) {
+    if (j.combo) runCombo(j);
+    if (j.parent1) {
+      if (j.state == JOB_SENT && t > CHILD_WAIT_MS) finish(j, LOG_SENT, "sent");
+      if (j.state == JOB_DONE && !parentOf(j)) j.state = JOB_FREE;
+      continue;                                       // its parent does the talking
+    }
+    if (j.state == JOB_SENT && !j.combo) {
       char st[64];
       if (j.already && t > ALREADY_WAIT_MS) {
         entities.stateText(j.ent, st, sizeof(st));
@@ -386,7 +540,7 @@ bool Commands::poll(Requester& r, ReplyTo& to, char* reply, size_t sz) {
     if (j.state != JOB_DONE) continue;
     Entity e;
     const char* name = entities.get(j.ent, e) ? e.name : j.keyword;
-    snprintf(reply, sz, "%s: %s", name, j.reply);
+    if (j.whole) copyStr(reply, sz, j.reply); else snprintf(reply, sz, "%s: %s", name, j.reply);
     r = j.who;
     to = j.to;
     j.state = JOB_FREE;

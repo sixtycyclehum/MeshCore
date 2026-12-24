@@ -152,7 +152,7 @@ bool Entities::get(int i, Entity& e, EntityState* s) const {
   GwLock l;
   if (!_e[i].used) return false;
   e = _e[i];
-  if (s) *s = _s[i];
+  if (s) *s = _s[stateSlot(i)];
   return true;
 }
 
@@ -180,7 +180,41 @@ static const char* linkDown(const Entity& e) {    // null = fine
   return nullptr;
 }
 
+bool Entities::comboDone(int i, const EntityValue& v, bool no_wait) const {
+  if (!_e) return false;
+  GwLock l;
+  const int k = stateSlot(i);
+  if (!hasState(_e[i]) || !_s[k].valid || (no_wait && !v.state[0])) return false;
+  const char* want = v.state[0] ? v.state : v.word;
+  if (sameState(_s[k], want)) return true;
+  char shown[64];                                 // or as people see it: a contact's "on" may be shown as OPEN
+  format(k, shown, sizeof(shown), false);
+  return strcasecmp(shown, want) == 0;
+}
+
+uint32_t Entities::stateUpdates(int i) const {
+  GwLock l;
+  return _e ? _s[stateSlot(i)].updates : 0;
+}
+
+bool Entities::command(int i, const char* word, uint8_t& source, EntityValue& v, char* keyword, size_t sz) const {
+  if (!_e || i < 0 || i >= GW_ENTITIES) return false;
+  GwLock l;
+  const EntityValue* f = _e[i].used && _e[i].writable ? findValue(_e[i], word) : nullptr;
+  if (!f) return false;
+  source = _e[i].source;
+  v = *f;
+  copyStr(keyword, sz, _e[i].keyword);
+  return true;
+}
+
+bool Entities::stateLinkUp(int i) const {
+  GwLock l;
+  return _e && !linkDown(_e[stateSlot(i)]);
+}
+
 void Entities::format(int i, char* out, size_t sz, bool with_age) const {   // lock held
+  if (hasState(_e[i])) i = stateSlot(i);
   const Entity& e = _e[i];
   const EntityState& s = _s[i];
   if (!s.valid || !hasState(e)) { copyStr(out, sz, hasState(e) ? "no state yet" : "no state"); return; }
@@ -219,7 +253,7 @@ bool Entities::stateText(int i, char* out, size_t sz, bool with_age) const {
   GwLock l;
   if (!_e[i].used) return false;
   format(i, out, sz, with_age);
-  return _s[i].valid;
+  return _s[stateSlot(i)].valid;
 }
 
 /* ------------------------------------------------------------------ states in */
@@ -375,7 +409,10 @@ Entities::Hold Entities::holdAction(int i, char* word, size_t sz) const {
     if (stop && (!strcasecmp(s.text, "opening") || !strcasecmp(s.text, "closing"))) pick = stop;
     else {
       const EntityValue* now = nullptr;
-      for (int k = 0; k < ENT_VALUES && !now; k++) if (e.values[k].word[0] && matches(e, s, &e.values[k], false, 0)) now = &e.values[k];
+      for (int k = 0; k < ENT_VALUES && !now; k++) {
+        const EntityValue& v = e.values[k];
+        if (v.word[0] && (e.source == SRC_COMBO ? comboDone(i, v, e.no_wait & (1 << k)) : matches(e, s, &v, false, 0))) now = &v;
+      }
       if (!now) return HOLD_UNSURE;             // jammed, unavailable...: don't guess
       for (int k = 1; k < ENT_VALUES && !pick; k++) {      // the next one along, so more than two can be stepped through
         const EntityValue* v = &e.values[(now - e.values + k) % ENT_VALUES];
@@ -398,16 +435,18 @@ int Entities::oledPages(OledPage* pg, int max, bool with_buttons) const {
     bool button = e.type == ENT_BUTTON && e.writable;
     if (!e.used || !e.oled || !(hasState(e) || (button && with_buttons))) continue;
     pg[n].ent = i;
+    const EntityState& s = _s[stateSlot(i)];
+    const Entity& from = _e[stateSlot(i)];           // a combined entity shows another one's state
     char t[64];
     copyStr(t, sizeof(t), e.name); toOledText(t); upperAscii(t); copyStr(pg[n].label, 16, t);   // leaves room for "12/32"
-    format(i, t, sizeof(t), false); toOledText(t); copyStr(pg[n].big, sizeof(pg[n].big), _s[i].valid ? t : "--");
+    format(i, t, sizeof(t), false); toOledText(t); copyStr(pg[n].big, sizeof(pg[n].big), s.valid ? t : "--");
     if (!hasState(e)) { copyStr(pg[n].big, sizeof(pg[n].big), "READY"); pg[n].sub[0] = 0; }
-    else if (_s[i].valid) {
+    else if (s.valid) {
       char a[8];
-      ageText((millis() - _s[i].last_ms) / 1000, a, sizeof(a));
-      if (linkDown(e)) snprintf(pg[n].sub, sizeof(pg[n].sub), "%s, %s old", linkDown(e), a);
-      else snprintf(pg[n].sub, sizeof(pg[n].sub), e.source == SRC_PIN ? "for %s" : "updated %s ago", a);
-    } else copyStr(pg[n].sub, sizeof(pg[n].sub), e.source == SRC_HA ? "waiting for HA" : "waiting for MQTT");
+      ageText((millis() - s.last_ms) / 1000, a, sizeof(a));
+      if (linkDown(from)) snprintf(pg[n].sub, sizeof(pg[n].sub), "%s, %s old", linkDown(from), a);
+      else snprintf(pg[n].sub, sizeof(pg[n].sub), from.source == SRC_PIN ? "for %s" : "updated %s ago", a);
+    } else copyStr(pg[n].sub, sizeof(pg[n].sub), from.source == SRC_HA ? "waiting for HA" : "waiting for MQTT");
     n++;
   }
   return n;
@@ -431,6 +470,17 @@ String Entities::listJson() const {
     o["type"] = typeName(e.type);
     if (e.source == SRC_PIN) o["gpio"] = e.gpio;
     if (e.source == SRC_HA) { o["ha"] = e.state_topic; if (e.json_key[0]) o["attr"] = e.json_key; }
+    o["has_state"] = hasState(e);
+    if (e.source == SRC_COMBO) {
+      JsonArray p = o["parts"].to<JsonArray>();     // what it can run
+      for (auto& v : e.steps) for (auto& st1 : v) if (st1.ent1) p.add(st1.ent1 - 1);
+    } else if (e.type == ENT_SENSOR || e.source == SRC_PIN) {
+      JsonArray p = o["states"].to<JsonArray>();
+      for (auto& v : e.values) if (v.word[0]) p.add(v.word);
+    } else {
+      JsonArray p = o["states"].to<JsonArray>();
+      for (auto& v : e.values) if (v.word[0] && strcmp(v.state, "*") != 0) p.add(v.state[0] ? v.state : v.word);
+    }
     o["writable"] = (bool)e.writable;
     o["read"] = e.read_level;
     o["write"] = e.write_level;
@@ -458,7 +508,8 @@ String Entities::entityJson(int i) const {
   d["type"] = typeName(e.type);
   d["keyword"] = e.keyword;
   d["name"] = e.name;
-  d["source"] = e.source == SRC_PIN ? "pin" : e.source == SRC_HA ? "ha" : "mqtt";
+  d["source"] = e.source == SRC_PIN ? "pin" : e.source == SRC_HA ? "ha" : e.source == SRC_COMBO ? "combo" : "mqtt";
+  d["state_from"] = e.state_from - 1;
   d["gpio"] = e.gpio;
   d["pin_low"] = e.pin_low;
   d["pin_boot"] = e.pin_boot;
@@ -492,6 +543,13 @@ String Entities::entityJson(int i) const {
     o["payload"] = e.values[k].payload;
     o["state"] = e.values[k].state;
     o["guarded"] = (bool)e.values[k].guarded;
+    if (e.source != SRC_COMBO) continue;
+    o["wait"] = !(e.no_wait & (1 << k));
+    JsonArray runs = o["run"].to<JsonArray>();
+    for (auto& s : e.steps[k]) {
+      Entity part;
+      if (s.ent1 && get(s.ent1 - 1, part)) runs.add(String(part.keyword) + "." + s.word);
+    }
   }
   String out;
   serializeJson(d, out);
@@ -536,6 +594,60 @@ bool Entities::applyHa(Entity& e, String& err) {
     if (!(e.num_min < e.num_max)) { err = "Minimum must be below maximum"; return false; }
     if (!strstr(e.num_payload, "{value}") || !HaClient::validAction(e.num_payload)) { err = "The number action looks like number.set_value:value={value}"; return false; }
   } else if (!n) { err = "Control needs at least one value"; return false; }
+  return true;
+}
+
+bool Entities::applyCombo(int i, Entity& e, JsonDocument& d, String& err) {
+  e.source = SRC_COMBO;
+  e.writable = 1;
+  e.state_topic[0] = e.cmd_topic[0] = e.json_key[0] = e.num_payload[0] = e.units[0] = 0;
+  e.lpp_type = MAP_NONE;                         // the entity the state comes from can be in telemetry itself
+  e.stale_min = 0;
+  GwLock l;
+  int from = d["state_from"] | -1;
+  if (from >= 0) {
+    if (from >= GW_ENTITIES || from == i || !_e[from].used || _e[from].source == SRC_COMBO || !hasState(_e[from])) { err = "Pick where the state comes from"; return false; }
+    e.state_from = from + 1;
+  }
+  e.type = e.state_from ? ENT_COVER : ENT_BUTTON;
+  int k = 0;
+  for (JsonObjectConst o : d["values"].as<JsonArrayConst>()) {
+    if (k >= ENT_VALUES) break;
+    if (!(o["word"] | "")[0]) continue;
+    const char* w = e.values[k].word;
+    if (!e.state_from || !(o["wait"] | true)) e.no_wait |= 1 << k;
+    int n = 0;
+    for (JsonVariantConst r : o["run"].as<JsonArrayConst>()) {
+      char t[32];
+      copyStr(t, sizeof(t), r | "");
+      if (!t[0]) continue;
+      char* dot = strchr(t, '.');
+      if (dot) *dot++ = 0;
+      int p = find(t);
+      if (n >= COMBO_STEPS || !dot || p < 0 || p == i || _e[p].source == SRC_COMBO || !_e[p].writable || !findValue(_e[p], dot)) {
+        err = String("\"") + w + "\": can't run " + (r | ""); return false;
+      }
+      e.steps[k][n].ent1 = p + 1;
+      copyStr(e.steps[k][n].word, sizeof(e.steps[k][n].word), dot);
+      n++;
+    }
+    if (!n) { err = String("Pick what \"") + w + "\" runs"; return false; }
+    k++;
+  }
+  if (!k) { err = "Add at least one command"; return false; }
+  return true;
+}
+
+bool Entities::stillFits(int i, const Entity& e, String& err) const {
+  GwLock l;
+  for (int c = 0; c < GW_ENTITIES; c++) {
+    const Entity& u = _e[c];
+    if (c == i || !u.used || u.source != SRC_COMBO) continue;
+    bool ok = e.used && e.source != SRC_COMBO;
+    if (u.state_from == i + 1 && !(ok && hasState(e))) { err = String(u.name) + " shows this one's state. Change it there first"; return false; }
+    for (auto& v : u.steps) for (auto& s : v)
+      if (s.ent1 == i + 1 && !(ok && e.writable && findValue(e, s.word))) { err = String(u.name) + " uses its \"" + s.word + "\" command. Change it there first"; return false; }
+  }
   return true;
 }
 
@@ -631,11 +743,12 @@ bool Entities::apply(const char* body, size_t len, String& err) {
       for (char* p = v.word; *p; p++) *p = tolower((unsigned char)*p);
       if (!wordOk(v.word)) { err = String("Value \"") + v.word + "\": use letters, digits, - and _"; return false; }
       for (int k = 0; k < n; k++) if (strcmp(e.values[k].word, v.word) == 0) { err = String("Value \"") + v.word + "\" is listed twice"; return false; }
-      if (strlen(o["payload"] | "") >= sizeof(v.payload)) { err = "Payloads can be up to 47 characters"; return false; }
+      if (strlen(o["payload"] | "") >= sizeof(v.payload)) { err = "Payloads and replies can be up to 47 characters"; return false; }
       cleanText(v.payload, sizeof(v.payload), o["payload"] | "");
       cleanText(v.state, sizeof(v.state), o["state"] | "");
       v.guarded = o["guarded"] | false;
-      if (e.writable && !v.payload[0] && strcmp(d["source"] | "mqtt", "pin") != 0) { err = String("Value \"") + v.word + "\" needs a payload"; return false; }
+      const char* from = d["source"] | "mqtt";
+      if (e.writable && !v.payload[0] && strcmp(from, "pin") != 0 && strcmp(from, "combo") != 0) { err = String("Value \"") + v.word + "\" needs a payload"; return false; }
       n++;
     }
 
@@ -645,6 +758,8 @@ bool Entities::apply(const char* body, size_t len, String& err) {
       for (int k = 0; k < ENT_VALUES; k++) if (e.values[k].word[0]) n++;
     } else if (strcmp(d["source"] | "mqtt", "ha") == 0) {
       if (!applyHa(e, err)) return false;
+    } else if (strcmp(d["source"] | "mqtt", "combo") == 0) {
+      if (!applyCombo(i, e, d, err)) return false;
     } else {
     if (!e.state_topic[0] && e.type == ENT_SENSOR) { err = "A sensor needs a state topic"; return false; }
     if (!e.writable && !e.state_topic[0]) { err = "Add a state topic, or allow control and add a command topic"; return false; }
@@ -673,6 +788,8 @@ bool Entities::apply(const char* body, size_t len, String& err) {
       copyStr(e.pin, sizeof(e.pin), p);
     }
   }
+
+  if (!stillFits(i, e, err)) return false;
 
   // flash first, without the lock: the mesh loop must not wait for it
   if (!saveFile(i, e)) { err = "Couldn't save to flash"; return false; }

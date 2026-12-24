@@ -61,6 +61,17 @@ An entity can also be a pin on the board. It works with no Wi-Fi, broker or Home
 - **Share it with Home Assistant** adds it there by itself. Anyone on your broker can then switch it,
   without the mesh permissions or PIN.
 
+## Combining entities
+
+For things wired in separate parts, like a garage door with its own open and close relays and a separate
+sensor. Add the parts first, then **Entities → Combine entities**:
+
+- **State comes from** the sensor, never from what was last sent.
+- Each word (`garage.open`) runs one command of one part (`open.on`). **But first** can release the other one (`close.off`).
+- **Reply** once the sensor says it's done, or straight away, in your own words if you like. Problems always
+  get the standard message.
+- It has its own permissions and extra step. Untick the parts on the bot to make it the only way in.
+
 ## Who can do what
 
 | Level | Channel | DM / Command Line |

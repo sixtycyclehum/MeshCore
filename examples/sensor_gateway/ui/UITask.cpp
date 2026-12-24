@@ -133,8 +133,10 @@ bool UITask::confirming(const char* word) const {
 }
 
 void UITask::act(const char* word) {
-  Entity e;
-  if (!entities.get(_ent, e)) return;
+  char kw[16];
+  uint8_t source;
+  EntityValue v;
+  if (!entities.command(_ent, word, source, v, kw, sizeof(kw))) return;
   _act_ent = _ent;
   Requester r;
   ReplyTo to;
@@ -144,7 +146,7 @@ void UITask::act(const char* word) {
   r.bot = to.bot = -1;
   r.max_len = 80;
   char cmd[32], reply[100];
-  snprintf(cmd, sizeof(cmd), "%s.%s", e.keyword, word);
+  snprintf(cmd, sizeof(cmd), "%s.%s", kw, word);
   CmdResult res = commands.submit(r, to, cmd, reply, sizeof(reply));
   if (res == CMD_PENDING) { _waiting = true; toast("Sending...", 65000); }
   else if (res == CMD_REPLY) showResult(reply);

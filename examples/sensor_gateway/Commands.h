@@ -31,12 +31,13 @@ public:
   void published(int job, bool ok);
   uint32_t ticket(int job);                                        // tells a job from the next one in its slot
   void refused(int job, uint32_t ticket, const char* why);
+  void accepted(int job, uint32_t ticket);                         // Home Assistant ran it
   void onState(int ent, const Entity& e, const EntityState& s);    // lock held by the caller
   void cancelEntity(int ent);
   void help(const Requester& r, int page, char* out, size_t sz);   // "Send: shoplights.on/off, door ..."
 
 private:
-  enum JobState : uint8_t { JOB_FREE = 0, JOB_QUEUED, JOB_PUBLISHING, JOB_SENT, JOB_DONE };
+  enum JobState : uint8_t { JOB_FREE = 0, JOB_QUEUED, JOB_PUBLISHING, JOB_SENT, JOB_DONE, JOB_STEPS };
   struct Job {
     uint8_t   state;
     uint8_t   ent;
@@ -56,13 +57,28 @@ private:
     char      keyword[16];
     char      payload[72];
     char      reply[80];
+    uint8_t   result;
+    uint32_t  ticket;
+    // combined entities: the parent job runs its steps one by one, each as a child job
+    uint8_t   parent1;        // child: the parent's slot + 1
+    uint32_t  parent_ticket;
+    bool      combo, no_wait, whole;   // whole = the reply is the entire message, no name in front
+    uint8_t   step;
+    ComboStep steps[COMBO_STEPS];
   };
-  Job _jobs[6];
+  static const int JOBS = 8;
+  Job _jobs[JOBS];
+  uint32_t _next_ticket = 1;
 
   struct Pending { bool used; uint32_t key; uint8_t ent; char value[12]; uint8_t code; uint32_t at; };
   Pending _pend[4];
 
   void finish(Job& j, LogResult res, const char* fmt_reply);
+  Job* parentOf(const Job& j);
+  Job* freeJob();
+  bool startCombo(const Requester& r, const ReplyTo& to, int idx, const Entity& e, const EntityValue& v, const char* what, char* reply, size_t sz);
+  void runCombo(Job& j);
+  void comboOk(Job& j, LogResult res);
   CmdResult set(const Requester& r, const ReplyTo& to, int idx, const char* value, const char* pin, bool confirmed, char* reply, size_t sz);
 };
 

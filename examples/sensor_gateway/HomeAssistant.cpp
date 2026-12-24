@@ -235,8 +235,12 @@ void HaClient::receive() {
   if (strcmp(type, "event") == 0 && id == _sub_id) {
     for (JsonPairConst p : d["event"]["a"].as<JsonObjectConst>()) entities.onHaState(p.key().c_str(), p.value().as<JsonObjectConst>());
     for (JsonPairConst p : d["event"]["c"].as<JsonObjectConst>()) entities.onHaState(p.key().c_str(), p.value()["+"].as<JsonObjectConst>());
-  } else if (strcmp(type, "result") == 0 && !(d["success"] | true)) {
-    for (Call& c : _calls) if (c.msg_id == id) { commands.refused(c.job, c.ticket, d["error"]["message"] | "refused"); c.msg_id = 0; }
+  } else if (strcmp(type, "result") == 0) {
+    bool ok = d["success"] | true;
+    for (Call& c : _calls) if (c.msg_id == id) {
+      if (ok) commands.accepted(c.job, c.ticket); else commands.refused(c.job, c.ticket, d["error"]["message"] | "refused");
+      c.msg_id = 0;
+    }
   }
 }
 
@@ -280,7 +284,7 @@ bool HaClient::callService(int job, const char* id, const char* action) {
   serializeJson(d, s);
   if (!send(s)) return false;
   Call& c = _calls[_call_next];
-  _call_next = (_call_next + 1) % 6;
+  _call_next = (_call_next + 1) % 8;
   c.msg_id = _msg_id;
   c.job = job;
   c.ticket = commands.ticket(job);

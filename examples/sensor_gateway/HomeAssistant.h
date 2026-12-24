@@ -41,7 +41,7 @@ private:
   uint32_t _next_try = 0, _last_rx = 0, _last_ping = 0;
   uint32_t _msg_id = 0, _sub_id = 0;
   struct Call { uint32_t msg_id; int job; uint32_t ticket; };
-  Call     _calls[6] = {};
+  Call     _calls[8] = {};
   uint8_t  _call_next = 0;
 
   volatile bool _searching = false;

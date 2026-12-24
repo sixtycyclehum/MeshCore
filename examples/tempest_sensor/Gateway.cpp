@@ -384,6 +384,12 @@ void Gateway::saveBots() {
   p.end();
 }
 
+void Gateway::eraseSettings() {
+  Preferences p;
+  p.begin("tempestgw", false); p.clear(); p.end();
+  p.begin("observer", false);  p.clear(); p.end();
+}
+
 void Gateway::saveConfig() {
   Preferences p;
   p.begin("tempestgw", false);
@@ -1517,6 +1523,21 @@ void Gateway::startWeb() {
       r["have_data"] = ok;
       String s; serializeJson(r, s);
       req->send(200, "application/json", s);
+    },
+    nullptr, collectBody);
+
+  // factory reset: POST {"scope":"gateway"|"all","confirm":"RESET"}
+  web->on("/api/factory-reset", HTTP_POST,
+    [](AsyncWebServerRequest* req) {
+      if (!checkAuth(req)) return;
+      JsonDocument d;
+      const char* body = (const char*)req->_tempObject;
+      if (!body || deserializeJson(d, body) || strcmp(d["confirm"] | "", "RESET") != 0) {
+        req->send(400, "application/json", "{\"ok\":false,\"error\":\"type RESET to confirm\"}"); return;
+      }
+      bool all = strcmp(d["scope"] | "", "all") == 0;
+      req->send(200, "application/json", "{\"ok\":true}");
+      gateway.requestFactoryReset(all);
     },
     nullptr, collectBody);
 

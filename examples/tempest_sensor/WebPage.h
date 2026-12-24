@@ -158,6 +158,9 @@ footer{font-size:12px;color:var(--mute);text-align:center;margin:8px 0 24px}a{co
 <p class="note">Publishes to <code>meshcore/{IATA}/{PUBLIC_KEY}/packets</code> and <code>…/status</code> (same as meshcoretomqtt), so LetsMesh, MeshMapper and tools like CoreScope read it. Each secure (TLS/WSS) host needs ~40 KB of RAM; if one can't fit it shows a low-memory error.</p>
 </section>
 </form>
+<section><h2>Reset</h2>
+<div class="bar" style="margin-top:0"><button type="button" class="ghost" id="rsg">Reset gateway settings</button><button type="button" class="ghost" id="rsa" style="color:var(--bad);border-color:var(--bad)">Factory reset everything</button><span id="rsmsg"></span></div>
+<p class="note"><b>Gateway settings</b>: Wi-Fi, Tempest, MQTT, bots, observer, screen. Keeps the node's identity, contacts and passwords. <b>Everything</b>: also the mesh side, so the node gets a new identity, name, radio settings and admin password (<code>password</code>), like a fresh install. Either way it reboots into the <code>Tempest-GW-XXXX</code> set-up hotspot.</p></section>
 <footer><span id="ver">Tempest gateway</span> · Firmware update: <a href="/update">/update</a> · login <code>admin</code> / node admin password</footer>
 </main>
 <script>
@@ -356,5 +359,10 @@ of.addEventListener('submit',async e=>{e.preventDefault();const b={enabled:of.en
  const m=$('#omsg');m.className='';m.textContent='Saving…';
  try{const r=await fetch('/api/observer',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)});const j=await r.json();
   if(j.ok){m.className='okm';m.textContent='Saved. Rebooting — reload in ~15 s.'}else{m.className='err';m.textContent=j.error||'Save failed'}}catch(e){m.className='err';m.textContent='Save failed'}});
+async function factoryReset(scope){const what=scope=='all'?'erase EVERYTHING, including the node identity':'reset all gateway settings';
+ const c=prompt(`This will ${what} and reboot. Type RESET to confirm.`);if(c!=='RESET')return;
+ const m=$('#rsmsg');try{const r=await fetch('/api/factory-reset',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({scope,confirm:c})});const j=await r.json();
+  m.className=j.ok?'okm':'err';m.textContent=j.ok?'Resetting… join the Tempest-GW hotspot in ~20 s.':(j.error||'Failed')}catch(e){m.className='err';m.textContent='Failed'}}
+$('#rsg').onclick=()=>factoryReset('gateway');$('#rsa').onclick=()=>factoryReset('all');
 load();loadMesh();loadObs();status();setInterval(status,5000);setInterval(obsStatus,3000);
 </script></body></html>)HTML";

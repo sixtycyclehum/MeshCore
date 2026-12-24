@@ -100,8 +100,18 @@ the boot logo to skip it for that boot. `observer` prints a one-line status.
 
 ## Console commands
 
-`wx`, `ver`, `wifi`, `wifi ssid|pass|apply`, `observer [on|off]`, plus all MeshCore sensor
-commands.
+`wx`, `ver`, `wifi`, `wifi ssid|pass|apply`, `observer [on|off]`, `factory reset [gateway]`,
+plus all MeshCore sensor commands.
+
+## Factory reset
+
+Web page → **Reset**, or in the serial monitor / web Console:
+- `factory reset gateway`: clears Wi-Fi, Tempest, MQTT, bots, observer and screen settings.
+  Keeps the node's identity, contacts and passwords.
+- `factory reset`: also wipes the mesh side (new identity, name, radio, admin password
+  `password`), like a fresh install.
+
+Both reboot into the `Tempest-GW-XXXX` set-up hotspot. Not available over the mesh.
 
 ## Credits
 

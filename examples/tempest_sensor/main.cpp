@@ -170,7 +170,25 @@ protected:
   }
 
   bool handleCustomCommand(uint32_t sender_timestamp, char* command, char* reply) override {
+    if (strcmp(command, "factory reset") == 0 || strcmp(command, "factory reset gateway") == 0) {
+      if (sender_timestamp != 0) {   // over the mesh: refuse, a remote wipe would lock the owner out
+        strcpy(reply, "Factory reset only works from serial or the web page");
+      } else {
+        bool all = command[13] == 0;
+        gateway.requestFactoryReset(all);
+        strcpy(reply, all ? "Factory reset: erasing everything and rebooting" : "Resetting gateway settings and rebooting");
+      }
+      return true;
+    }
     return gateway.handleCommand(command, reply) || observer.handleCommand(command, reply);   // wx, wifi, observer ...
+  }
+
+public:
+  void doFactoryReset(bool mesh_too) {
+    gateway.eraseSettings();          // Wi-Fi, Tempest, MQTT, bots, observer, screen
+    if (mesh_too) formatFileSystem(); // identity, name, radio, passwords, logins (like MeshCore's 'erase')
+    delay(500);
+    ESP.restart();
   }
   /* ======================================================================= */
 };
@@ -305,6 +323,9 @@ void loop() {
       gateway.cliDone(cli_id, cli_reply);
     }
   }
+
+  // factory reset requested from the web page or console
+  if (uint8_t fr = gateway.takeFactoryReset()) the_mesh.doFactoryReset(fr == 2);
 
   // keep the mesh clock right from NTP (only ever moves it forward)
   uint32_t ntp = gateway.takeNtpTime();

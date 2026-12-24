@@ -203,6 +203,11 @@ public:
   const char* nodeName() const;
   const char* adminPassword() const;
   void requestRestart(uint32_t delay_ms) { _restart_at = millis() + delay_ms; }
+  // Factory reset: 1 = gateway settings only, 2 = also the mesh side (identity, radio, passwords).
+  // Requested from the web task; carried out by the mesh loop, which owns the file system.
+  void requestFactoryReset(bool mesh_too) { _reset_req = mesh_too ? 2 : 1; }
+  uint8_t takeFactoryReset() { uint8_t r = _reset_req; _reset_req = 0; return r; }
+  void eraseSettings();   // clear gateway + observer settings (NVS)
 
 private:
   void loadConfig();
@@ -240,6 +245,7 @@ private:
   volatile uint32_t _ntp_time;
   volatile bool _ntp_reported;
   volatile uint32_t _restart_at;
+  volatile uint8_t  _reset_req = 0;
   bool          _ap_active;
   uint32_t      _wifi_down_since;
   uint32_t      _next_mqtt_attempt;

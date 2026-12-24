@@ -79,16 +79,24 @@ scale and offset. Topics can use `+`/`#`.
 
 ## Packet observer
 
-Off by default. Sends every received packet to up to 8 MQTT hosts, using the same topics and JSON
-as meshcoretomqtt.
-- Presets: LetsMesh US/EU, MeshMapper (WSS + token signed with the node key)
-- Custom: TCP/TLS/WS/WSS
-- Each host shows a live status. Set your IATA code first.
+Off by default. Makes the node an **observer**: it reports every packet it hears to up to 8 MQTT
+hosts, which is how community maps and analyzers such as LetsMesh and
+[MeshMapper](https://wiki.meshmapper.net/mqtt-main) see your area. It uses the same topics and JSON
+as meshcoretomqtt, so it also works with your own broker or CoreScope.
+
+**Set up** (web page → **Packet observer**):
+1. Tick **Report received packets** and enter your **IATA** code (nearest airport, e.g. `MBS`).
+2. Open a host, pick a preset (**LetsMesh US**, **LetsMesh EU**, **MeshMapper**) and tick **Enabled**.
+   Presets log in with a token signed by the node's key; nothing to sign up for. Owner key and
+   email are optional, for LetsMesh.
+3. **Save observer & reboot**. Each host shows a green dot when connected, with packets sent.
+
+**Custom** hosts take any server over TCP, TLS, WebSocket or WebSocket + TLS, with no login,
+username/password, or a token.
 
 Each TLS host needs ~40 KB RAM; expect about 3 on a V3. Hosts wait if memory is short, so the web
-page keeps working.
-If it ever gets in the way: `observer off` over serial, or press PRG during the boot logo to skip
-it for that boot.
+page keeps working. If it ever gets in the way: `observer off` over serial, or press PRG during
+the boot logo to skip it for that boot. `observer` prints a one-line status.
 
 ## Console commands
 

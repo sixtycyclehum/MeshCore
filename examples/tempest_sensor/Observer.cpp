@@ -44,7 +44,7 @@ static const PresetDef PRESETS[OBS_PRESET_COUNT] = {
   { "Custom",       "",                        1883, OBS_TCP, "/mqtt", OBS_AUTH_NONE  },
   { "LetsMesh US",  "mqtt-us-v1.letsmesh.net",  443, OBS_WSS, "/mqtt", OBS_AUTH_TOKEN },
   { "LetsMesh EU",  "mqtt-eu-v1.letsmesh.net",  443, OBS_WSS, "/mqtt", OBS_AUTH_TOKEN },
-  { "MeshMapper",   "mqtt.meshmapper.net",      443, OBS_WSS, "/mqtt", OBS_AUTH_TOKEN },
+  { "MeshMapper",   "mqtt.meshmapper.cc",       443, OBS_WSS, "/mqtt", OBS_AUTH_TOKEN },   // per wiki.meshmapper.net/mqtt-main
 };
 static const char* TRANSPORT_NAMES[] = { "tcp", "tls", "ws", "wss" };
 static const char* AUTH_NAMES[] = { "none", "password", "token" };
@@ -142,6 +142,9 @@ void Observer::loadConfig() {
     }
   }
   p.end();
+  // Preset slots always use the current preset's server, so a corrected preset (e.g. MeshMapper's
+  // host, fixed in 1.3.0) reaches boards that saved the old one. The slot's name is kept.
+  for (int i = 0; i < OBS_SLOTS; i++) if (_s[i].preset != OBS_CUSTOM) applyPreset(_s[i], _s[i].preset);
 }
 
 void Observer::saveConfig() {

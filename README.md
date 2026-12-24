@@ -4,10 +4,10 @@ Two firmwares for the **Heltec V3** that connect things at home to a [MeshCore](
 
 | Firmware | What it does | Guide | Download |
 |---|---|---|---|
-| **Tempest Weather Gateway** | Shares a WeatherFlow Tempest station's weather over the mesh | [Guide](examples/tempest_sensor/README.md) | [Releases](https://github.com/sixtycyclehum/MeshCore/releases?q=Tempest) |
+| **Tempest Weather Gateway** | Shares a WeatherFlow Tempest station's weather over the mesh, and can double as a packet observer for LetsMesh and MeshMapper | [Guide](examples/tempest_sensor/README.md) | [Releases](https://github.com/sixtycyclehum/MeshCore/releases?q=Tempest) |
 | **Sensor Gateway** (early release) | Reads and controls Home Assistant over the mesh, with no internet needed | [Guide](examples/sensor_gateway/README.md) | [Releases](https://github.com/sixtycyclehum/MeshCore/releases?q=%22Sensor+Gateway%22) |
 
-Both have a web page for settings, channel bots, telemetry and an OLED display. Neither one bridges meshes over the internet. The Tempest firmware can also report the packets it hears to mesh analyzer sites, if you turn that on.
+Both have a web page for settings, channel bots, telemetry and an OLED display. Neither one bridges meshes over the internet. The Tempest firmware's optional packet observer reports what it hears to up to 8 MQTT hosts (LetsMesh, MeshMapper or your own broker); see its [guide](examples/tempest_sensor/README.md#packet-observer).
 
 ## Install
 

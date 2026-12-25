@@ -228,6 +228,7 @@ code{font:12.5px ui-monospace,Menlo,Consolas,monospace}
 <div><label>Spreading factor</label><select name="sf"><option>5</option><option>6</option><option>7</option><option>8</option><option>9</option><option>10</option><option>11</option><option>12</option></select></div>
 <div><label>Coding rate (4/x)</label><select name="cr"><option>5</option><option>6</option><option>7</option><option>8</option></select></div>
 <div><label>TX power, dBm</label><input name="tx" type="number" min="-9" max="22"></div>
+<div><label>Path hash size</label><select name="path_hash"><option value="1">1 byte</option><option value="2">2 bytes</option><option value="3">3 bytes</option></select></div>
 <div><label>Latitude</label><input name="lat" type="number" step="0.000001"></div>
 <div><label>Longitude</label><input name="lon" type="number" step="0.000001"></div>
 <div><label>Local advert every (min, 0 = off)</label><input name="advert_interval" type="number" min="0" max="240"></div>
@@ -236,6 +237,7 @@ code{font:12.5px ui-monospace,Menlo,Consolas,monospace}
 <div><label>New admin password</label><input name="admin_password" type="password" maxlength="15" placeholder="leave blank to keep"></div>
 </div>
 <div class="bar"><button type="submit">Apply mesh settings</button><button type="button" class="ghost" id="adv">Send advert</button><span id="mmsg"></span></div>
+<p class="note"><b>Path hash size</b> is how each repeater marks messages this node sends. Use what your mesh uses. 2 or 3 bytes tell repeaters apart better, but repeaters with firmware older than 1.14 drop those messages, and they can go fewer hops (1 byte: 64, 2 bytes: 32, 3 bytes: 21).</p>
 <p class="note">Radio changes take effect after a reboot. A new admin password also changes the web login and the set-up hotspot password.</p></section>
 </form>
 </div>
@@ -544,7 +546,7 @@ ps.addEventListener('change',()=>{if(ps.value==='')return;const p=PRESETS[+ps.va
 ['freq','bw','sf','cr'].forEach(n=>mf[n].addEventListener('input',matchPreset));
 async function loadMesh(){const m=await get('/api/mesh');
  for(const el of mf.elements){if(!el.name||!(el.name in m))continue;
-  if(el.tagName=='SELECT'){const v=String(+m[el.name]);for(const o of el.options)if(+o.text==+v)el.value=o.value}
+  if(el.tagName=='SELECT'){const v=String(+m[el.name]);for(const o of el.options)if(+o.value==+v)el.value=o.value}
   else el.value=el.name=='freq'?Number(m.freq).toFixed(3):m[el.name];}
  mf.admin_password.value='';matchPreset();}
 mf.addEventListener('submit',async e=>{e.preventDefault();const b={};

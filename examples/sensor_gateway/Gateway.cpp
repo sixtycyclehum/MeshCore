@@ -280,6 +280,7 @@ String Gateway::meshJson() {
   d["sf"] = p->sf;
   d["cr"] = p->cr;
   d["tx"] = p->tx_power_dbm;
+  d["path_hash"] = p->path_hash_mode + 1;               // bytes
   d["lat"] = p->node_lat;
   d["lon"] = p->node_lon;
   d["advert_interval"] = p->advert_interval * 2;        // minutes
@@ -313,6 +314,9 @@ bool Gateway::applyMeshJson(const char* body, size_t len, String& ids_json, Stri
   }
   int tx = d["tx"] | (int)p->tx_power_dbm;
   if (tx != p->tx_power_dbm) { snprintf(cmd, sizeof(cmd), "set tx %d", tx); push(cmd); }
+  int ph = d["path_hash"] | p->path_hash_mode + 1;
+  if (ph < 1 || ph > 3) { err = "Path hash size is 1, 2 or 3 bytes"; return false; }
+  if (ph != p->path_hash_mode + 1) { snprintf(cmd, sizeof(cmd), "set path.hash.mode %d", ph - 1); push(cmd); }
   double lat = d["lat"] | p->node_lat, lon = d["lon"] | p->node_lon;
   if (fabs(lat - p->node_lat) > 1e-6) { snprintf(cmd, sizeof(cmd), "set lat %.6f", lat); push(cmd); }
   if (fabs(lon - p->node_lon) > 1e-6) { snprintf(cmd, sizeof(cmd), "set lon %.6f", lon); push(cmd); }

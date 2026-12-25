@@ -11,7 +11,7 @@
 #include <Arduino.h>
 
 // The gateway's own version (MeshCore's is FIRMWARE_VERSION). Bump for every release.
-#define GATEWAY_VERSION    "0.4.1"
+#define GATEWAY_VERSION    "0.4.2"
 
 #define GW_NVS             "mqttgw"   // NVS namespace
 #define GW_CONFIG_VERSION  1

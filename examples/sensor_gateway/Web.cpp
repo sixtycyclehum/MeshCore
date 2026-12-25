@@ -115,6 +115,11 @@ void webBegin() {
   onApply("/api/config", configApply, true);
   onApply("/api/entity", [](const char* b, size_t n, String& e) { return entities.apply(b, n, e); }, false);
   onApply("/api/bot",    botApply, false);
+  onApply("/api/order", [](const char* b, size_t n, String& e) {
+    JsonDocument d;
+    if (deserializeJson(d, b, n)) { e = "bad JSON"; return false; }
+    return entities.setOrder(d["order"].as<JsonArrayConst>(), e);
+  }, false);
   onApply("/api/alert-test", [](const char* b, size_t n, String& e) {
     JsonDocument d;
     if (deserializeJson(d, b, n)) { e = "bad JSON"; return false; }

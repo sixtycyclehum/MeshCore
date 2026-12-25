@@ -169,6 +169,7 @@ With it on, the node shows up in Home Assistant by itself.
   guests may read.
 - MQTT messages over 2 KB are ignored.
 - Hashtag channels are always lower case, as in the apps.
+- Drag entities on the web page to put them in order. The screen and `list` follow it.
 - Screen: press PRG to wake it, then to step through your entities. Hold PRG to switch the one showing (the bottom line says what it will do). On the Wi-Fi page, holding it powers off; press RST to start it again. Anyone at the board can do this; untick it under Settings > Screen if that matters.
 - Rescue over serial: `wifi ssid <name>`, `wifi pass <password>`, `wifi apply`. Also `wifi`, `mqtt`, `ver`.
 - From an admin's Command Line: `mqtt host <ip[:port]>`, `mqtt user`, `mqtt pass`, `mqtt on|off`, `mqtt apply`,

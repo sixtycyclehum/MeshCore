@@ -59,6 +59,8 @@ nav{display:flex;flex-wrap:wrap;gap:4px;margin:0 0 14px;border-bottom:1px solid 
 nav button{background:none;border:0;border-bottom:2px solid transparent;border-radius:0;color:var(--mute);padding:8px 12px}
 nav button.on{color:var(--ink);border-color:var(--acc);font-weight:600}
 .tab{display:none}.tab.on{display:block}
+.gc{width:34px;padding-right:0}.grip{background:none;border:0;padding:10px 8px;margin:0 0 0 -8px;color:var(--mute);cursor:grab;touch-action:none;line-height:0;border-radius:6px}.grip:hover{color:var(--ink)}.grip:focus-visible{outline:2px solid var(--acc)}
+.sorting{user-select:none;-webkit-user-select:none}.sorting tr{transition:transform .16s;box-shadow:0 1px var(--line)}.sorting td{border-color:transparent}.sorting .grip{cursor:grabbing}.sorting tr.lift{transition:none;position:relative;z-index:2;background:var(--card);box-shadow:0 4px 16px rgba(0,0,0,.28)}
 .pubw{border:2px solid var(--bad);border-radius:8px;padding:12px 14px;margin:0 0 14px;background:color-mix(in srgb,var(--bad) 10%,var(--card))}.pubw b{display:block;color:var(--bad);font-size:18px;margin-bottom:4px}.st.pub{color:var(--bad);font-weight:700}
 .warn{border-color:#d39b2a}.warn b{color:#b07a10}
 .kw{font:13px ui-monospace,Menlo,Consolas,monospace;color:var(--mute)}
@@ -79,7 +81,8 @@ code{font:12.5px ui-monospace,Menlo,Consolas,monospace}
 
 <div class="tab" id="t-ents">
 <section><h2>Entities</h2>
-<div class="scroll"><table><thead><tr><th>Name</th><th>State</th><th>Test</th><th></th></tr></thead><tbody id="elist"></tbody></table></div>
+<div class="scroll"><table><thead><tr><th class="gc"></th><th>Name</th><th>State</th><th>Test</th><th></th></tr></thead><tbody id="elist"></tbody></table></div>
+<p class="note" id="ordnote" hidden>Drag the dots to change the order. The screen on the board follows it.</p>
 <div class="bar"><button type="button" id="hanew">Add from Home Assistant</button><button type="button" class="ghost" id="enew">Add a pin or MQTT topic</button><button type="button" class="ghost" id="cnew" hidden>Combine entities</button><span class="note" id="ecount" style="margin:0"></span></div>
 </section>
 <section id="hap2" hidden><h2>Add from Home Assistant</h2>
@@ -278,13 +281,29 @@ function stateHtml(e){return !e.has_state?'<span class="old">–</span>':`<span 
 function actsHtml(e){if(!e.writable)return '<span class="old">read-only</span>';
  return (e.words||[]).map(w=>`<button type="button" class="ghost" data-cmd="${esc(e.keyword+'.'+w)}">${esc(w)}</button>`).join('')+
  (e.type=='number'?`<input type="number" step="any" min="${e.min}" max="${e.max}" aria-label="${esc(e.name)} value" placeholder="${e.min}–${e.max}"><button type="button" class="ghost" data-num="${esc(e.keyword)}">set</button>`:'')}
-async function loadEnts(){ents=(await get('/api/entities')).entities;
+async function loadEnts(){const v=ordV,got=(await get('/api/entities')).entities;if(got.length==ents.length&&(sorting||v!=ordV))return;ents=got;
  const s=JSON.stringify(ents.map(e=>[e.note,e.gpio,e.ha,e.i,e.keyword,e.name,e.words,e.writable,e.min,e.max,e.type]));
- if(s!=sig){sig=s;$('#cnew').hidden=!ents.some(e=>e.writable&&!e.parts);$('#elist').innerHTML=ents.map(e=>`<tr><td>${esc(e.name)}<br><span class="kw">${esc(e.keyword)}${e.parts?' · combined':e.gpio?` · GPIO ${e.gpio}`:e.ha?`<span class="src"> · ${esc(e.ha)}</span>`:''}</span>${e.note?`<br><span class="old" style="font-size:13px">${esc(e.note)}</span>`:''}</td><td id="st${e.i}"></td><td><div class="acts">${actsHtml(e)}</div><div class="res" id="rs${e.i}" role="status"></div></td><td><button type="button" class="ghost sm" data-edit="${e.i}">Edit</button></td></tr>`).join('')||'<tr><td colspan="4" class="old">None yet. Add something from Home Assistant to get started.</td></tr>';
+ if(s!=sig){sig=s;$('#cnew').hidden=!ents.some(e=>e.writable&&!e.parts);$('#ordnote').hidden=ents.length<2;$('#elist').innerHTML=ents.map(e=>`<tr data-i="${e.i}"><td class="gc">${ents.length>1?`<button type="button" class="grip" aria-label="Move ${esc(e.name)}: drag, or use the up and down arrow keys"><svg width="12" height="18" fill="currentColor"><circle cx="3" cy="3" r="1.7"/><circle cx="9" cy="3" r="1.7"/><circle cx="3" cy="9" r="1.7"/><circle cx="9" cy="9" r="1.7"/><circle cx="3" cy="15" r="1.7"/><circle cx="9" cy="15" r="1.7"/></svg></button>`:''}</td><td>${esc(e.name)}<br><span class="kw">${esc(e.keyword)}${e.parts?' · combined':e.gpio?` · GPIO ${e.gpio}`:e.ha?`<span class="src"> · ${esc(e.ha)}</span>`:''}</span>${e.note?`<br><span class="old" style="font-size:13px">${esc(e.note)}</span>`:''}</td><td id="st${e.i}"></td><td><div class="acts">${actsHtml(e)}</div><div class="res" id="rs${e.i}" role="status"></div></td><td><button type="button" class="ghost sm" data-edit="${e.i}">Edit</button></td></tr>`).join('')||'<tr><td colspan="5" class="old">None yet. Add something from Home Assistant to get started.</td></tr>';
+  $$('#elist .grip').forEach(wireGrip);
   $$('#elist [data-edit]').forEach(b=>b.onclick=()=>edit(+b.dataset.edit));
   $$('#elist [data-cmd]').forEach(b=>b.onclick=()=>test(b,b.dataset.cmd));
   $$('#elist [data-num]').forEach(b=>b.onclick=()=>{const v=b.previousElementSibling.value;if(v!=='')test(b,b.dataset.num+'.'+v)});}
  ents.forEach(e=>{const c=$('#st'+e.i);if(c)c.innerHTML=stateHtml(e)});$('#ecount').textContent=`${ents.length} of 32 used`}
+// drag to reorder. `sorting` keeps the regular refresh from redrawing the list meanwhile
+let sorting=false,ordT=0,ordV=0;
+function saveOrder(){sorting=true;clearTimeout(ordT);ordT=setTimeout(async()=>{const r=await post('/api/order',{order:$$('#elist tr').map(t=>+t.dataset.i)});sorting=false;ordV++;if(!r.ok)$('#ecount').textContent=r.error||"Couldn't save the order";sig='';const g=document.activeElement&&document.activeElement.closest?.('#elist tr');const i=g&&document.activeElement.classList.contains('grip')?g.dataset.i:null;await loadEnts();if(i!=null)$(`#elist tr[data-i="${i}"] .grip`)?.focus()},500)}
+function wireGrip(g){const tr=g.closest('tr'),body=$('#elist');
+ g.onkeydown=e=>{const up=e.key=='ArrowUp';if(!up&&e.key!='ArrowDown')return;e.preventDefault();const o=up?tr.previousElementSibling:tr.nextElementSibling;if(!o)return;up?o.before(tr):o.after(tr);g.focus();saveOrder()};
+ g.onpointerdown=e=>{if(e.button)return;e.preventDefault();clearTimeout(ordT);sorting=true;g.setPointerCapture(e.pointerId);
+  const rows=$$('#elist tr'),from=rows.indexOf(tr),h=tr.offsetHeight,box=rows.map(r=>({t:r.offsetTop,h:r.offsetHeight})),y0=e.clientY+scrollY;let to=from,cy=e.clientY,raf=0;
+  body.classList.add('sorting');tr.classList.add('lift');
+  const place=()=>{const last=box.length-1,dy=Math.max(box[0].t-box[from].t,Math.min(cy+scrollY-y0,box[last].t+box[last].h-box[from].t-h)),top=box[from].t+dy;tr.style.transform=`translateY(${dy}px)`;to=from;
+   rows.forEach((r,i)=>{if(i==from)return;const mid=box[i].t+box[i].h/2;let s=0;if(i>from&&top+h>mid){s=-h;to=Math.max(to,i)}if(i<from&&top<mid){s=h;to=Math.min(to,i)}r.style.transform=s?`translateY(${s}px)`:''})};
+  const edge=()=>{const v=cy<70?-9:cy>innerHeight-70?9:0;if(v){scrollBy(0,v);place()}raf=requestAnimationFrame(edge)};raf=requestAnimationFrame(edge);
+  g.onpointermove=e=>{cy=e.clientY;place()};
+  const end=ok=>{cancelAnimationFrame(raf);g.onpointermove=g.onpointerup=g.onpointercancel=null;body.classList.remove('sorting');tr.classList.remove('lift');rows.forEach(r=>r.style.transform='');
+   if(ok&&to!=from){to>from?rows[to].after(tr):rows[to].before(tr);saveOrder()}else sorting=false};
+  g.onpointerup=()=>end(true);g.onpointercancel=()=>end(false)}}
 async function test(b,cmd){const e=ents.find(x=>x.keyword==cmd.split('.')[0]);if(e&&e.guard&&!confirm(`Send ${cmd}?`))return;
  const r=$('#rs'+e.i);b.disabled=true;r.textContent='Sending…';r.textContent=await runCli(cmd,(65));b.disabled=false;loadEnts()}
 

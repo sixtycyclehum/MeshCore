@@ -110,6 +110,11 @@ public:
   bool get(int i, Entity& e, EntityState* s = nullptr) const;
   bool number(int i, float& v) const;                         // false = no number, or not one to trust right now
   void nameOf(int i, char* out, size_t sz) const;
+  // the owner's order, for the web page, the screen and "list". Slots never move: bots, alerts and combined
+  // entities refer to them
+  int  slotAt(int pos) const { return _order[pos]; }
+  int  rankOf(int slot) const;
+  bool setOrder(JsonArrayConst slots, String& err);
   int  find(const char* keyword) const;                       // -1 = none
   bool stateText(int i, char* out, size_t sz, bool with_age = false) const;
   void telemetry(const Requester* who, CayenneLPP& lpp) const;  // who == NULL: only what any guest may see
@@ -153,6 +158,9 @@ private:
   bool applyHa(Entity& e, String& err);
   bool applyCombo(int i, Entity& e, JsonDocument& d, String& err);
   bool stillFits(int i, const Entity& e, String& err) const;   // combined entities that use i can still do so
+  uint8_t _order[GW_ENTITIES];
+  void loadOrder();
+  bool toEnd(int slot);
   int  stateSlot(int i) const { return _e[i].source == SRC_COMBO && _e[i].state_from ? _e[i].state_from - 1 : i; }
   void setState(int i, const char* text);
   char        _ha_attr[GW_ENTITIES][16];     // last attribute value, for when only the state changes

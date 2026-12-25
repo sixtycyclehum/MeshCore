@@ -131,7 +131,60 @@ static bool saveFile(int i, const Entity& e) {
   return SPIFFS.rename(tmp, path);
 }
 
+// every slot exactly once, whatever was stored: listed ones first, the rest after them
+static void tidyOrder(uint8_t* o, const uint8_t* want, int n) {
+  uint8_t out[GW_ENTITIES];
+  uint32_t seen = 0;
+  int k = 0;
+  auto add = [&](int s) { if (s < GW_ENTITIES && !(seen & (1UL << s))) { seen |= 1UL << s; out[k++] = s; } };
+  for (int i = 0; i < n; i++) add(want[i]);
+  for (int i = 0; i < GW_ENTITIES; i++) add(o[i]);
+  for (int i = 0; i < GW_ENTITIES; i++) add(i);
+  memcpy(o, out, GW_ENTITIES);
+}
+
+void Entities::loadOrder() {
+  for (int i = 0; i < GW_ENTITIES; i++) _order[i] = i;
+  uint8_t saved[GW_ENTITIES];
+  memcpy(saved, _order, sizeof(saved));
+  nvsOverlay("entorder", saved, sizeof(saved));
+  tidyOrder(_order, saved, GW_ENTITIES);
+}
+
+int Entities::rankOf(int slot) const {
+  GwLock l;
+  for (int i = 0; i < GW_ENTITIES; i++) if (_order[i] == slot) return i;
+  return -1;
+}
+
+bool Entities::setOrder(JsonArrayConst slots, String& err) {
+  uint8_t want[GW_ENTITIES], copy[GW_ENTITIES];
+  int n = 0;
+  for (JsonVariantConst v : slots) {
+    int s = v | -1;
+    if (s < 0 || s >= GW_ENTITIES || n >= GW_ENTITIES) { err = "bad order"; return false; }
+    want[n++] = s;
+  }
+  if (!n) { err = "bad order"; return false; }
+  { GwLock l; tidyOrder(_order, want, n); memcpy(copy, _order, sizeof(copy)); }
+  if (!nvsSave("entorder", copy, sizeof(copy))) { err = "Couldn't save the order"; return false; }
+  return true;
+}
+
+bool Entities::toEnd(int slot) {           // a new entity goes last, whichever slot it got
+  uint8_t copy[GW_ENTITIES];
+  {
+    GwLock l;
+    int r = rankOf(slot);
+    memmove(_order + r, _order + r + 1, GW_ENTITIES - 1 - r);
+    _order[GW_ENTITIES - 1] = slot;
+    memcpy(copy, _order, sizeof(copy));
+  }
+  return nvsSave("entorder", copy, sizeof(copy));
+}
+
 void Entities::begin() {
+  loadOrder();
   _e = (Entity*)calloc(GW_ENTITIES, sizeof(Entity));
   memset(_s, 0, sizeof(_s));
   memset(_ha_attr, 0, sizeof(_ha_attr));
@@ -474,7 +527,8 @@ int Entities::oledPages(OledPage* pg, int max, bool with_buttons) const {
   if (!_e) return 0;
   GwLock l;
   int n = 0;
-  for (int i = 0; i < GW_ENTITIES && n < max; i++) {
+  for (int pos = 0; pos < GW_ENTITIES && n < max; pos++) {
+    const int i = _order[pos];
     const Entity& e = _e[i];
     bool button = e.type == ENT_BUTTON && e.writable;
     if (!e.used || !e.oled || !(hasState(e) || (button && with_buttons))) continue;
@@ -507,7 +561,9 @@ String Entities::listJson() const {
   JsonArray a = d["entities"].to<JsonArray>();
   Entity e;
   EntityState s;
-  for (int i = 0; i < GW_ENTITIES; i++) {
+  uint8_t order[GW_ENTITIES];
+  { GwLock l; memcpy(order, _order, sizeof(order)); }      // one order for the whole list
+  for (int i : order) {
     if (!get(i, e, &s)) continue;     // one at a time: the mesh loop never waits for the whole table
     char st[64];
     stateText(i, st, sizeof(st));
@@ -888,6 +944,7 @@ bool Entities::apply(const char* body, size_t len, String& err) {
   bool al_new = !e.used || d["alerts"].is<JsonArrayConst>();
   if (e.used && al_new && !alerts.parse(i, d["alerts"].as<JsonArrayConst>(), al, al_n, err)) return false;
 
+  const bool is_new = e.used && !_e[i].used;       // only this task changes it
   // flash first, without the lock: the mesh loop must not wait for it
   if (!saveFile(i, e)) { err = "Couldn't save to flash"; return false; }
   {
@@ -900,6 +957,7 @@ bool Entities::apply(const char* body, size_t len, String& err) {
     pins.configure(i, e);
   }
   if (al_new && !alerts.store(i, al, al_n)) { err = "Saved, but the alerts couldn't be"; return false; }
+  if (is_new) toEnd(i);
   if (!e.used) botsForgetEntity(i);   // the slot may be reused: don't leave it exposed on a channel
   mqttc.resubscribe();
   ha.entitiesChanged();

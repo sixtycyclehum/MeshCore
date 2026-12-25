@@ -86,7 +86,8 @@ static OledPage pages[GW_ENTITIES];
 
 // position of the page showing `ent`, or of the first one after it
 static int pageFor(int n, int ent) {
-  for (int i = 0; i < n; i++) if (pages[i].ent >= ent) return i;
+  int at = entities.rankOf(ent);            // -1 = before all of them
+  for (int i = 0; i < n; i++) if (entities.rankOf(pages[i].ent) >= at) return i;
   return 0;
 }
 
@@ -101,7 +102,8 @@ void UITask::browse(int ent) {
 void UITask::nextPage() {
   int n = entities.oledPages(pages, GW_ENTITIES, true);
   if (_phase == PH_INFO) { browse(n ? pages[0].ent : -1); return; }
-  for (int i = 0; i < n; i++) if (pages[i].ent > _ent) { browse(pages[i].ent); return; }
+  int at = entities.rankOf(_ent);
+  for (int i = 0; i < n; i++) if (entities.rankOf(pages[i].ent) > at) { browse(pages[i].ent); return; }
   startCycle();        // past the last one: the info page again
 }
 

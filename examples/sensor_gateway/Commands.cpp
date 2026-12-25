@@ -54,7 +54,8 @@ void Commands::help(const Requester& r, int page, char* out, size_t sz) {
   bool any = false, more = false;
   out[0] = 0;
   Entity e;
-  for (int i = 0; i < GW_ENTITIES + (r.ping ? 2 : 0); i++) {
+  for (int pos = 0; pos < GW_ENTITIES + (r.ping ? 2 : 0); pos++) {
+    const int i = pos < GW_ENTITIES ? entities.slotAt(pos) : pos;
     const char* extra = i == GW_ENTITIES ? "ping" : i > GW_ENTITIES ? "path" : nullptr;
     if (!extra && !entities.get(i, e)) continue;
     bool rd = extra || Entities::hasState(e) && mayRead(i, e.read_level, e.people, r);

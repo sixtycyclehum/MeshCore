@@ -6,6 +6,7 @@
 // Sensor gateway screen and PRG button:
 //   wake -> Wi-Fi + radio info page -> dimmed entity pages, one every few seconds -> blank.
 //   Press: next page. The scrolling waits while you're using it.
+//   Double-tap: the info page, from anywhere.
 //   Hold:  on an entity, do what the bottom line says; on the info page, power off.
 //   On a blank screen any press only wakes it, so a bump can't switch anything.
 class UITask : public BaseUITask {

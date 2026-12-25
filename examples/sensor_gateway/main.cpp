@@ -1,3 +1,4 @@
+#include "Battery.h"
 #include "SensorMesh.h"
 #include "Bots.h"
 #include "Alerts.h"
@@ -370,6 +371,8 @@ public:
     pins.loop();
     alerts.loop();
     sendAlerts();
+    static unsigned long next_batt = 0;
+    if ((long)(millis() - next_batt) >= 0) { next_batt = millis() + 10000; batterySample(board.getBattMilliVolts()); }
     static unsigned long next_stats = 0;
     if ((long)(millis() - next_stats) >= 0) {
       next_stats = millis() + 30000;

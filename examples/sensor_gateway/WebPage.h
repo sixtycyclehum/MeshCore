@@ -74,7 +74,7 @@ button.del{border-color:var(--bad);background:none;color:var(--bad)}
 button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visible{outline:2px solid var(--acc);outline-offset:1px}
 code{font:12.5px ui-monospace,Menlo,Consolas,monospace}
 </style></head><body><main>
-<header><h1 id="node">Sensor gateway</h1><span id="wifi" class="pill">Wi-Fi</span><span id="hap" class="pill">Home Assistant</span><span id="mq" class="pill">MQTT</span><span id="clk" class="pill">Clock</span></header>
+<header><h1 id="node">Sensor gateway</h1><span id="wifi" class="pill">Wi-Fi</span><span id="hap" class="pill">Home Assistant</span><span id="mq" class="pill">MQTT</span><span id="bat" class="pill" hidden>Battery</span><span id="clk" class="pill">Clock</span></header>
 <section class="pubw" id="pubwarn" hidden><b>A bot is running on the Public channel</b>Its replies go to everyone in range and use airtime the whole mesh shares. Please move it to a private or #hashtag channel. <a href="#bots" id="pubgo">Go to the bots</a></section>
 <section class="warn" id="pwwarn" hidden><b>Set a new admin password.</b> It's still "password", so commands from the mesh are refused. Change it under Settings, Mesh node.</section>
 <nav role="tablist"><button data-tab="ents">Entities</button><button data-tab="bots">Channel bots</button><button data-tab="people">People</button><button data-tab="log">Command log</button><button data-tab="cons">Console</button><button data-tab="settings">Settings</button></nav>
@@ -219,7 +219,7 @@ code{font:12.5px ui-monospace,Menlo,Consolas,monospace}
 <div><label>Cycle for (minutes, 0 = never blank)</label><input name="oled_scroll_min" type="number" min="0" max="240"></div>
 <div><label>Dimmed brightness (1–255, full is 207)</label><input name="oled_dim" type="number" min="1" max="255"></div>
 <div class="chk"><input type="checkbox" name="oled_control" id="oct"><label for="oct" style="margin:0;color:var(--ink)">Holding PRG switches what's on the screen</label></div>
-</div><p class="note">Press <b>PRG</b> to wake the screen, then to step through your entities. Hold it to switch the one showing. On the Wi-Fi page, holding it powers the board off; RST starts it again. Untick the box if other people can reach the board.</p></section>
+</div><p class="note">Press <b>PRG</b> to wake the screen, then to step through your entities. Double-tap it for the Wi-Fi and battery page. Hold it to switch the one showing. On the Wi-Fi page, holding it powers the board off; RST starts it again. Untick the box if other people can reach the board.</p></section>
 <div class="bar" style="margin:0 0 14px"><button type="submit">Save &amp; reboot</button><button type="button" class="ghost" id="rb">Reboot</button><span id="msg"></span></div>
 </form>
 <form id="mf">
@@ -270,6 +270,7 @@ async function status(){
  $('#node').textContent=s.node||'Sensor gateway';document.title=s.node||'Sensor gateway';
  $('#ver').textContent=`Sensor gateway v${s.version} (MeshCore ${s.meshcore_version}) · ${Math.round(s.heap/1024)} KB free${s.bad_restart?` · last restart: ${s.bad_restart}`:''}`;
  const w=s.wifi,m=s.mqtt,h=s.ha;haOn=h.enabled;pill($('#hap'),h.enabled?(h.connected?'Home Assistant connected':'Home Assistant: '+h.status):'Home Assistant off',h.enabled?h.connected:null);pill($('#wifi'),w.connected?`Wi-Fi ${w.ssid} · ${w.ip} · ${w.rssi} dBm`:(w.ap?`Set-up hotspot ${w.ap}`:'Wi-Fi down'),w.connected);
+ $('#bat').hidden=s.battery_pct<0;pill($('#bat'),`Battery ${s.battery_pct}% · ${(s.battery_mv/1000).toFixed(2)} V`,s.battery_pct>20);
  pill($('#clk'),s.time?s.local_time:'Clock not set',!!s.time);
  pill($('#mq'),!m.enabled?'MQTT off':m.connected?'MQTT connected':'MQTT: '+(MERR[m.error]||'connecting'),m.enabled?m.connected:null);
  $('#pwwarn').hidden=!s.default_password;$('#pubwarn').hidden=!s.on_public;

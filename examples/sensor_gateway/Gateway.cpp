@@ -1,4 +1,5 @@
 #include "Gateway.h"
+#include "Battery.h"
 #include "AccessLog.h"
 #include "Bots.h"
 #include "Commands.h"
@@ -82,6 +83,8 @@ String Gateway::statusJson() {
   d["uptime_s"] = millis() / 1000;
   d["bad_restart"] = badRestart();
   d["heap"] = ESP.getFreeHeap();
+  d["battery_mv"] = batteryMv();
+  d["battery_pct"] = batteryPercent();   // -1 = no battery
   d["heap_block"] = ESP.getMaxAllocHeap();
   d["default_password"] = defaultPassword();
   d["on_public"] = botsOnPublic();

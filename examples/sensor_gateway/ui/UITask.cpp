@@ -3,6 +3,7 @@
 #include <Arduino.h>
 #include <Wire.h>
 #include <helpers/CommonCLI.h>
+#include "../Battery.h"
 #include "../Commands.h"
 #include "../Config.h"
 #include "../Entities.h"
@@ -17,6 +18,7 @@
 #define HOLD_MILLIS          900
 #define HOLD_SHOW_MILLIS     200    // a normal press doesn't flash the progress bar
 #define DEBOUNCE_MILLIS      25
+#define DOUBLE_TAP_MILLIS    280    // from one press to the next; slower is two steps
 #define BROWSE_MILLIS        20000  // back to scrolling after this long without a press
 #define CONFIRM_MILLIS       8000
 #define FULL_CONTRAST        0xCF   // SSD1306 power-on default
@@ -204,11 +206,13 @@ void UITask::checkButton() {
     _btn = raw;
     _last_input = now;
     if (_btn) {
+      bool twice = now - _btn_down_at < DOUBLE_TAP_MILLIS;
       _btn_down_at = now;
       _btn_used = false;
       if (_powering_off_at) { _powering_off_at = 0; startCycle(); _btn_used = true; }            // changed your mind
       else if (_phase == PH_OFF || _phase == PH_BOOT) { startCycle(); _btn_used = true; }        // only wakes it
       else if (_phase == PH_SCROLL) browse(_ent);                                              // hold still while PRG is down
+      else if (twice && _phase != PH_BOOT) { startCycle(); _btn_used = true; }                   // the first tap already moved on a page
       if (_phase != PH_BROWSE || _ent < 0) _hold_word[0] = 0;
       else entities.holdAction(_ent, _hold_word, sizeof(_hold_word));
     } else if (!_btn_used) nextPage();
@@ -246,6 +250,15 @@ void UITask::renderInfo() {
   }
   snprintf(tmp, sizeof(tmp), "CR%d  TX %ddBm", _node_prefs->cr, _node_prefs->tx_power_dbm);
   _display->print(tmp);
+  int batt = batteryPercent();
+  if (batt >= 0) {                      // bottom right: "85%" and a little battery
+    int x = _display->width() - 18;
+    snprintf(tmp, sizeof(tmp), "%d%%", batt);
+    _display->drawTextRightAlign(x - 1, 48, tmp);
+    _display->drawRect(x, 47, 16, 9);
+    _display->fillRect(x + 16, 49, 2, 5);
+    if (batt) _display->fillRect(x + 2, 49, (12 * batt + 99) / 100, 5);
+  }
 }
 
 // The driver's own width measurement wraps at the screen edge, so it never says "too wide".

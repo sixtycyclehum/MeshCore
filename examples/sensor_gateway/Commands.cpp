@@ -54,15 +54,16 @@ void Commands::help(const Requester& r, int page, char* out, size_t sz) {
   bool any = false, more = false;
   out[0] = 0;
   Entity e;
-  for (int i = 0; i < GW_ENTITIES; i++) {
-    if (!entities.get(i, e)) continue;
-    bool rd = Entities::hasState(e) && mayRead(i, e.read_level, e.people, r);
-    bool wr = e.writable && mayWrite(i, e.write_level, e.people, r);
+  for (int i = 0; i < GW_ENTITIES + (r.ping ? 2 : 0); i++) {
+    const char* extra = i == GW_ENTITIES ? "ping" : i > GW_ENTITIES ? "path" : nullptr;
+    if (!extra && !entities.get(i, e)) continue;
+    bool rd = extra || Entities::hasState(e) && mayRead(i, e.read_level, e.people, r);
+    bool wr = !extra && e.writable && mayWrite(i, e.write_level, e.people, r);
     if (!rd && !wr) continue;
     any = true;
     char item[100], words[70];
     if (wr) { valueWords(e, words, sizeof(words), "/"); snprintf(item, sizeof(item), "%s.%s", e.keyword, words); }
-    else copyStr(item, sizeof(item), e.keyword);
+    else copyStr(item, sizeof(item), extra ? extra : e.keyword);
     size_t il = strlen(item) + (n ? 2 : 6);
     if (n && n + il > room) {           // page full
       if (pg == page) { more = true; break; }

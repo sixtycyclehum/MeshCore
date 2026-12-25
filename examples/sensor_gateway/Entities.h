@@ -29,6 +29,8 @@ struct EntityValue {
   uint8_t guarded;       // needs the PIN / confirm step
 };
 
+enum BatteryType : uint8_t { BATT_NONE = 0, BATT_LEAD, BATT_LFP };
+
 // Combined entities (SRC_COMBO) have no wiring: each word runs commands of other entities, and the state is
 // another entity's. In EntityValue, `payload` is then the reply (blank = the state) and `state` what "done" looks like.
 #define COMBO_STEPS  2
@@ -75,6 +77,12 @@ struct Entity {
   uint8_t   state_from;   // entity slot + 1 whose state this shows
   uint8_t   no_wait;      // bit per value: answer straight away instead of waiting for the state
   ComboStep steps[ENT_VALUES][COMBO_STEPS];
+  // since 0.4.0. A pin that measures volts is a sensor with `analog` set
+  uint8_t  analog;
+  uint8_t  battery;       // BatteryType
+  float    ratio;         // real volts per volt on the pin; 0 = the resistors in the guide (100k / 22k)
+  float    v_vlow, v_low, v_chg;   // battery: "very low" under, "low" under, "charging" from (0 = usual for the type)
+  char     note[80];      // the owner's own reminder: web page only, never sent
   // ---- append new fields below ----
 };
 
@@ -100,6 +108,8 @@ public:
 
   // all of these take the lock themselves
   bool get(int i, Entity& e, EntityState* s = nullptr) const;
+  bool number(int i, float& v) const;                         // false = no number, or not one to trust right now
+  void nameOf(int i, char* out, size_t sz) const;
   int  find(const char* keyword) const;                       // -1 = none
   bool stateText(int i, char* out, size_t sz, bool with_age = false) const;
   void telemetry(const Requester* who, CayenneLPP& lpp) const;  // who == NULL: only what any guest may see
@@ -117,6 +127,7 @@ public:
 
   // a pin changed (or was set)
   void setLocal(int i, const char* text);
+  void setVolts(int i, float v, bool over, bool share);
 
   // network task: an MQTT message arrived
   void onMessage(const char* topic, const char* payload, size_t len);

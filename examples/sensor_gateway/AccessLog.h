@@ -17,7 +17,7 @@ enum AccessLevel : uint8_t {
   LEVEL_COUNT
 };
 
-enum Source : uint8_t { SRC_CHANNEL = 0, SRC_DM, SRC_CLI, SRC_WEB, SRC_SERIAL, SRC_BUTTON };
+enum Source : uint8_t { SRC_CHANNEL = 0, SRC_DM, SRC_CLI, SRC_WEB, SRC_SERIAL, SRC_BUTTON, SRC_ALERT };
 inline bool isLocal(Source s) { return s >= SRC_WEB; }   // past the admin password, or holding the board
 
 struct Requester {
@@ -31,6 +31,7 @@ struct Requester {
   uint32_t timestamp;       // the sender's clock
   uint32_t exposed;         // channel: entities this bot offers
   bool     is_public;       // channel: the Public one, never controls anything
+  bool     ping;            // channel: also answers ping and path
   bool     can_control;     // channel: bot may send commands
   uint16_t max_len;         // longest reply that fits
 };
@@ -64,6 +65,7 @@ public:
 
   // ---- allow list ----
   int    personIndex(const uint8_t* key) const;     // -1 = not listed
+  bool   person(int slot, uint8_t* key, char* name, size_t sz) const;   // false = empty slot
   String peopleJson() const;
   bool   peopleApply(const char* body, size_t len, String& err);
 

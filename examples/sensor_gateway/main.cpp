@@ -1,5 +1,6 @@
 #include "SensorMesh.h"
 #include "Bots.h"
+#include "Alerts.h"
 #include "Commands.h"
 #include "Entities.h"
 #include "Gateway.h"
@@ -67,6 +68,8 @@ protected:
   bool bot_ready[GW_BOTS] = {};
   bool bot_open[GW_BOTS] = {};             // Public: anyone may be chatting there
   unsigned long bot_last_status[GW_BOTS] = {};
+  unsigned long bot_last_ping[GW_BOTS] = {};
+  bool bot_pinged[GW_BOTS] = {};
   bool bot_status_sent[GW_BOTS] = {};
   uint32_t bots_seen = 0;
 
@@ -117,6 +120,21 @@ protected:
     return true;
   }
 
+  // "@[Ann] pong, 2 hops, SNR 7.5 dB" / "@[Ann] 2 hops: 3359 > 436D, SNR 7.5 dB". The path starts at the sender's end.
+  static void pingReply(const mesh::Packet* p, bool path, const char* who, char* out, size_t sz) {
+    int hops = p->getPathHashCount(), hs = p->getPathHashSize();
+    size_t n = who[0] ? snprintf(out, sz, "@[%s] ", who) : 0;
+    if (!path) n += snprintf(out + n, sz - n, "pong, ");
+    if (!hops) n += snprintf(out + n, sz - n, "heard you directly");
+    else n += snprintf(out + n, sz - n, "%d hop%s", hops, hops == 1 ? "" : "s");
+    for (int i = 0; path && i < hops; i++) {
+      if (n > 105) { n += snprintf(out + n, sz - n, " > ..."); break; }     // the whole message has to fit in 150
+      n += snprintf(out + n, sz - n, i ? " > " : ": ");
+      for (int k = 0; k < hs; k++) n += snprintf(out + n, sz - n, "%02X", p->path[i * hs + k]);
+    }
+    snprintf(out + n, sz - n, ", SNR %.1f dB", p->getSNR());
+  }
+
   void onGroupDataRecv(mesh::Packet* packet, uint8_t type, const mesh::GroupChannel& channel, uint8_t* data, size_t len) override {
     if (type != PAYLOAD_TYPE_GRP_TXT || len <= 5 || len >= MAX_PACKET_PAYLOAD) return;
     if ((data[4] >> 2) != 0) return;            // plain text only
@@ -147,9 +165,30 @@ protected:
         continue;
       }
 
+      bool path = isWord(text, "path");
+      if (b.ping && (path || isWord(text, "ping"))) {
+        int own = entities.find(path ? "path" : "ping");
+        if (own < 0 || !(b.entities & (1UL << own))) {          // an entity with that name comes first
+          uint32_t gap = (b.cooldown_s > 3 ? b.cooldown_s : 3) * 1000UL;
+          if (bot_pinged[i] && millis() - bot_last_ping[i] < gap) continue;
+          bot_last_ping[i] = millis();
+          bot_pinged[i] = true;
+          char who[32];
+          size_t n = sep ? sep - msg : 0;
+          if (n >= sizeof(who)) n = sizeof(who) - 1;
+          memcpy(who, msg, n);
+          who[n] = 0;
+          utf8Trim(who, sizeof(who) - 1);
+          pingReply(packet, path, who, reply, sizeof(reply));
+          sendGroupText(bot_ch[i], reply, 1000 + (esp_random() % 3000), scope);
+          continue;
+        }
+      }
+
       Requester r;
       memset(&r, 0, sizeof(r));
       r.src = SRC_CHANNEL;
+      r.ping = b.ping;
       r.bot = i;
       copyStr(r.channel, sizeof(r.channel), b.channel);
       if (sep) {
@@ -254,6 +293,73 @@ protected:
     }
   }
 
+  /* ========================== alerts ========================== */
+  AlertMessage am;                         // the one being sent
+  bool     am_busy = false;
+  uint8_t  am_try = 0;
+  uint32_t am_time = 0, am_ack[3] = {};
+  unsigned long am_at = 0;
+
+  // One at a time, spaced out. A DM is tried again until their radio acknowledges it, but only for people who have
+  // logged in: MeshCore needs that to hear their answer.
+  void sendAlerts() {
+    if ((long)(millis() - am_at) < 0) return;
+    if (!am_busy) {
+      if (!alerts.next(am)) { am_at = millis() + 500; return; }
+      if (!am.person) {
+        Bot b;
+        if (bot_ready[am.to] && !bot_open[am.to] && botGet(am.to, b))
+          sendGroupText(bot_ch[am.to], am.text, 0, replyScope(b.scope_mode == 0 ? 1 : b.scope_mode, b.region));
+        else accessLog.update(am.log_id, LOG_NOT_SENT);
+        am_at = millis() + 5000;
+        return;
+      }
+      am_busy = true;
+      am_try = 0;
+      am_time = getRTCClock()->getCurrentTimeUnique();
+    }
+    bool can_ack = findClient(am.key) != nullptr;
+    if (am_try >= (can_ack ? 3 : 1)) {
+      am_busy = false;
+      if (can_ack) accessLog.update(am.log_id, LOG_UNCONFIRMED);
+      return;
+    }
+    uint8_t data[5 + 160], secret[PUB_KEY_SIZE];
+    size_t n = strlen(am.text);
+    if (n > 150) { utf8Trim(am.text, 150); n = strlen(am.text); }
+    memcpy(data, &am_time, 4);
+    data[4] = (TXT_TYPE_PLAIN << 2) | am_try;
+    memcpy(&data[5], am.text, n);
+    mesh::Utils::sha256((uint8_t*)&am_ack[am_try], 4, data, 5 + n, self_id.pub_key, PUB_KEY_SIZE);
+    am_try++;
+    self_id.calcSharedSecret(secret, am.key);
+    auto pkt = createDatagram(PAYLOAD_TYPE_TXT_MSG, mesh::Identity(am.key), secret, data, 5 + n);
+    if (pkt) sendFloodScoped(replyScope(1), pkt, 0, getNodePrefs()->path_hash_mode + 1);
+    am_at = millis() + (can_ack ? 15000 : 5000);
+  }
+
+  bool alertAck(uint32_t ack) {
+    for (int i = 0; am_busy && i < am_try; i++) if (am_ack[i] == ack) {
+      am_busy = false;
+      am_at = millis() + 3000;
+      accessLog.update(am.log_id, LOG_CONFIRMED);
+      return true;
+    }
+    return false;
+  }
+
+  void onAckRecv(mesh::Packet* packet, uint32_t ack) override {
+    if (alertAck(ack)) packet->markDoNotRetransmit();       // it was for us
+    else SensorMesh::onAckRecv(packet, ack);
+  }
+
+  // the answer to a flooded DM comes back as a path, with the acknowledgement tucked inside
+  bool onPeerPathRecv(mesh::Packet* packet, int sender_idx, const uint8_t* secret, uint8_t* path, uint8_t path_len, uint8_t extra_type, uint8_t* extra, uint8_t extra_len) override {
+    uint32_t ack;
+    if (extra_type == PAYLOAD_TYPE_ACK && extra_len >= 4) { memcpy(&ack, extra, 4); alertAck(ack); }
+    return SensorMesh::onPeerPathRecv(packet, sender_idx, secret, path, path_len, extra_type, extra, extra_len);
+  }
+
 public:
   void setLocalConsole(Source src, uint32_t id) { local_src = src; local_id = id; local_later = false; }
   bool replyComesLater() const { return local_later; }
@@ -262,6 +368,8 @@ public:
     if (bots_seen != botsVersion()) { bots_seen = botsVersion(); setupBots(); }   // bots were edited
     sendFinished();
     pins.loop();
+    alerts.loop();
+    sendAlerts();
     static unsigned long next_stats = 0;
     if ((long)(millis() - next_stats) >= 0) {
       next_stats = millis() + 30000;

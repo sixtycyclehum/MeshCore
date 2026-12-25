@@ -1,3 +1,4 @@
+#include "Alerts.h"
 #include "Web.h"
 #include "AccessLog.h"
 #include "Bots.h"
@@ -114,6 +115,11 @@ void webBegin() {
   onApply("/api/config", configApply, true);
   onApply("/api/entity", [](const char* b, size_t n, String& e) { return entities.apply(b, n, e); }, false);
   onApply("/api/bot",    botApply, false);
+  onApply("/api/alert-test", [](const char* b, size_t n, String& e) {
+    JsonDocument d;
+    if (deserializeJson(d, b, n)) { e = "bad JSON"; return false; }
+    return alerts.test(d["i"] | -1, d["n"] | -1, e);
+  }, false);
   onApply("/api/people", [](const char* b, size_t n, String& e) { return accessLog.peopleApply(b, n, e); }, false);
 
   web->on("/api/mesh", HTTP_POST,

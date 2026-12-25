@@ -10,6 +10,7 @@
 #include "Web.h"
 
 #include <WiFi.h>
+#include "Alerts.h"
 #include <esp_system.h>
 #include <ArduinoJson.h>
 #include <time.h>
@@ -52,6 +53,7 @@ void Gateway::begin(NodePrefs* prefs) {
   entities.begin();
   pins.begin();
   botsBegin();
+  alerts.begin();
   net.begin();
   webBegin();
   ha.begin();

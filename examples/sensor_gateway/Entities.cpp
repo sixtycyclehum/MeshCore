@@ -1,4 +1,5 @@
 #include "Entities.h"
+#include "Alerts.h"
 #include "Bots.h"
 #include "Commands.h"
 #include "HomeAssistant.h"
@@ -180,6 +181,35 @@ static const char* linkDown(const Entity& e) {    // null = fine
   return nullptr;
 }
 
+// What a resting 12 V battery's voltage says. Low is about half charge for lead-acid (deeper wears it out) and
+// about a fifth for LiFePO4; above the charging line only a charger can hold it. The owner can change all three.
+static const float BATT_LIMITS[][3] = { { 0, 0, 0 }, { 11.6f, 12.1f, 13.1f }, { 12.0f, 12.8f, 13.7f } };
+
+static const char* batteryWord(const Entity& e, float v) {
+  if (e.battery != BATT_LEAD && e.battery != BATT_LFP) return "";
+  if (v < 5) return ", NO BATTERY";
+  if (v < e.v_vlow) return ", VERY LOW";
+  if (v < e.v_low) return ", LOW";
+  if (v >= e.v_chg) return ", CHARGING";
+  return ", OK";
+}
+
+bool Entities::number(int i, float& v) const {
+  if (!_e || i < 0 || i >= GW_ENTITIES) return false;
+  GwLock l;
+  const Entity& e = _e[i];
+  const EntityState& s = _s[i];
+  if (!e.used || e.source == SRC_COMBO || !s.valid || !(s.is_num || e.analog) || linkDown(e)) return false;
+  if (e.stale_min && millis() - s.last_ms > (uint32_t)e.stale_min * 60000UL) return false;
+  v = s.num;
+  return true;
+}
+
+void Entities::nameOf(int i, char* out, size_t sz) const {
+  GwLock l;
+  copyStr(out, sz, _e && i >= 0 && i < GW_ENTITIES ? _e[i].name : "");
+}
+
 bool Entities::comboDone(int i, const EntityValue& v, bool no_wait) const {
   if (!_e) return false;
   GwLock l;
@@ -233,6 +263,7 @@ void Entities::format(int i, char* out, size_t sz, bool with_age) const {   // l
       size_t n = strlen(v);
       snprintf(v + n, sizeof(v) - n, "%s%s", tight ? "" : " ", e.units);
     }
+    if (e.analog) { size_t n = strlen(v); snprintf(v + n, sizeof(v) - n, "%s", batteryWord(e, s.num)); }
   } else { copyStr(v, sizeof(v), s.text); upperAscii(v); }
 
   char note[24] = "";
@@ -308,6 +339,19 @@ void Entities::onMessage(const char* topic, const char* payload, size_t len) {
 
     setState(i, text);
   }
+}
+
+void Entities::setVolts(int i, float v, bool over, bool share) {
+  if (!_e) return;
+  GwLock l;
+  EntityState& s = _s[i];
+  if (over) copyStr(s.text, sizeof(s.text), "too high"); else snprintf(s.text, sizeof(s.text), "%.2f", v);
+  s.is_num = !over;
+  s.num = v;
+  s.valid = true;
+  s.last_ms = millis();
+  s.updates++;
+  if (share && _e[i].pin_share) mqttc.pinChanged(i);
 }
 
 void Entities::setState(int i, const char* text) {
@@ -439,8 +483,12 @@ int Entities::oledPages(OledPage* pg, int max, bool with_buttons) const {
     const Entity& from = _e[stateSlot(i)];           // a combined entity shows another one's state
     char t[64];
     copyStr(t, sizeof(t), e.name); toOledText(t); upperAscii(t); copyStr(pg[n].label, 16, t);   // leaves room for "12/32"
-    format(i, t, sizeof(t), false); toOledText(t); copyStr(pg[n].big, sizeof(pg[n].big), s.valid ? t : "--");
+    format(i, t, sizeof(t), false); toOledText(t);
+    char* word = from.analog ? strstr(t, ", ") : nullptr;    // "12.6 V" big, "LOW" under it
+    if (word) { *word = 0; word += 2; }
+    copyStr(pg[n].big, sizeof(pg[n].big), s.valid ? t : "--");
     if (!hasState(e)) { copyStr(pg[n].big, sizeof(pg[n].big), "READY"); pg[n].sub[0] = 0; }
+    else if (s.valid && from.analog) copyStr(pg[n].sub, sizeof(pg[n].sub), word ? word : "");
     else if (s.valid) {
       char a[8];
       ageText((millis() - s.last_ms) / 1000, a, sizeof(a));
@@ -467,7 +515,8 @@ String Entities::listJson() const {
     o["i"] = i;
     o["keyword"] = e.keyword;
     o["name"] = e.name;
-    o["type"] = typeName(e.type);
+    o["type"] = e.analog ? "voltage" : typeName(e.type);
+    if (e.note[0]) o["note"] = e.note;
     if (e.source == SRC_PIN) o["gpio"] = e.gpio;
     if (e.source == SRC_HA) { o["ha"] = e.state_topic; if (e.json_key[0]) o["attr"] = e.json_key; }
     o["has_state"] = hasState(e);
@@ -505,7 +554,16 @@ String Entities::entityJson(int i) const {
   JsonDocument d;
   d["i"] = i;
   d["used"] = (bool)e.used;
-  d["type"] = typeName(e.type);
+  d["type"] = e.analog ? "voltage" : typeName(e.type);
+  d["note"] = e.note;
+  d["battery"] = e.battery;
+  d["calibrated"] = e.ratio > 0;
+  if (e.battery) {
+    d["v_vlow"] = serialized(String(e.v_vlow, 2));
+    d["v_low"] = serialized(String(e.v_low, 2));
+    d["v_chg"] = serialized(String(e.v_chg, 2));
+  }
+  alerts.toJson(i, d["alerts"].to<JsonArray>());
   d["keyword"] = e.keyword;
   d["name"] = e.name;
   d["source"] = e.source == SRC_PIN ? "pin" : e.source == SRC_HA ? "ha" : e.source == SRC_COMBO ? "combo" : "mqtt";
@@ -652,7 +710,7 @@ bool Entities::stillFits(int i, const Entity& e, String& err) const {
 }
 
 bool Entities::applyPin(int i, Entity& e, JsonDocument& d, String& err) {
-  if (e.type != ENT_SWITCH && e.type != ENT_BUTTON && e.type != ENT_SENSOR) { err = "A pin can be a switch, a button or a sensor"; return false; }
+  if (e.type != ENT_SWITCH && e.type != ENT_BUTTON && e.type != ENT_SENSOR) { err = "A pin can be a switch, a button, a sensor or a voltage"; return false; }
   int p = d["gpio"] | 0;
   if (!Pins::allowed(p)) { err = "Pick one of the listed pins"; return false; }
   {
@@ -671,6 +729,32 @@ bool Entities::applyPin(int i, Entity& e, JsonDocument& d, String& err) {
   e.state_topic[0] = e.cmd_topic[0] = e.json_key[0] = e.num_payload[0] = e.units[0] = 0;
   e.stale_min = 0;
   if (e.type != ENT_SENSOR) { e.writable = 1; applyPinValues(e); }
+  if (!e.analog) return true;
+
+  e.pin_low = 0;
+  e.decimals = 1;
+  copyStr(e.units, sizeof(e.units), "V");
+  memset(e.values, 0, sizeof(e.values));
+  e.battery = constrain((int)(d["battery"] | 0), 0, 2);
+  if (e.battery) {
+    auto pick = [&](const char* k, int n) { float v = d[k] | 0.0f; return v > 0 ? v : BATT_LIMITS[e.battery][n]; };
+    e.v_vlow = pick("v_vlow", 0);
+    e.v_low = pick("v_low", 1);
+    e.v_chg = pick("v_chg", 2);
+    if (!(e.v_vlow <= e.v_low && e.v_low < e.v_chg)) { err = "Battery limits: very low, low and charging must go upwards"; return false; }
+  }
+  {
+    GwLock l;
+    if (_e[i].used && _e[i].analog && _e[i].gpio == p) e.ratio = _e[i].ratio;    // same wiring: keep what was learned
+  }
+  float meter = d["meter_v"] | 0.0f;
+  if (meter > 0) {          // "my multimeter says 12.63": learn the divider from that
+    float pin_v = Pins::readMv(p, 64) / 1000.0f;
+    if (pin_v < 0.1f) { err = "There's no voltage on that pin. Check the wiring"; return false; }
+    if (pin_v * 1000 > PIN_MAX_MV) { err = "The pin sees more than it can measure. Use a larger top resistor"; return false; }
+    if (meter / pin_v < 0.95f || meter / pin_v > 40) { err = String("That doesn't fit: the pin sees ") + String(pin_v, 2) + " V. Check the wiring"; return false; }
+    e.ratio = meter / pin_v;
+  }
   return true;
 }
 
@@ -692,7 +776,13 @@ bool Entities::apply(const char* body, size_t len, String& err) {
     char old_pin[9] = "";
     { GwLock l; if (_e[i].used) copyStr(old_pin, sizeof(old_pin), _e[i].pin); }
     e.used = 1;
-    int t = indexOf(TYPE_NAMES, ENT_TYPE_COUNT, d["type"] | "switch");
+    const char* type = d["type"] | "switch";
+    if (!strcmp(type, "voltage")) {
+      if (strcmp(d["source"] | "", "pin") != 0) { err = "Voltage is for a pin on this board"; return false; }
+      e.analog = 1;
+      type = "sensor";
+    }
+    int t = indexOf(TYPE_NAMES, ENT_TYPE_COUNT, type);
     if (t < 0) { err = "unknown type"; return false; }
     e.type = t;
     cleanText(e.keyword, sizeof(e.keyword), d["keyword"] | "");
@@ -703,6 +793,8 @@ bool Entities::apply(const char* body, size_t len, String& err) {
     if (dup >= 0 && dup != i) { err = String("Keyword \"") + e.keyword + "\" is already used"; return false; }
     cleanText(e.name, sizeof(e.name), d["name"] | "");
     if (!e.name[0]) copyStr(e.name, sizeof(e.name), e.keyword);
+    cleanText(e.note, sizeof(e.note), d["note"] | "");
+    utf8Trim(e.note, sizeof(e.note) - 1);
     cleanText(e.state_topic, sizeof(e.state_topic), d["state_topic"] | "");
     cleanText(e.json_key, sizeof(e.json_key), d["json_key"] | "");
     cleanText(e.cmd_topic, sizeof(e.cmd_topic), d["cmd_topic"] | "");
@@ -791,6 +883,11 @@ bool Entities::apply(const char* body, size_t len, String& err) {
 
   if (!stillFits(i, e, err)) return false;
 
+  static Alert al[ALERTS_PER_ENTITY];              // only the web server gets here, one request at a time
+  int al_n = 0;
+  bool al_new = !e.used || d["alerts"].is<JsonArrayConst>();
+  if (e.used && al_new && !alerts.parse(i, d["alerts"].as<JsonArrayConst>(), al, al_n, err)) return false;
+
   // flash first, without the lock: the mesh loop must not wait for it
   if (!saveFile(i, e)) { err = "Couldn't save to flash"; return false; }
   {
@@ -802,6 +899,7 @@ bool Entities::apply(const char* body, size_t len, String& err) {
     commands.cancelEntity(i);
     pins.configure(i, e);
   }
+  if (al_new && !alerts.store(i, al, al_n)) { err = "Saved, but the alerts couldn't be"; return false; }
   if (!e.used) botsForgetEntity(i);   // the slot may be reused: don't leave it exposed on a channel
   mqttc.resubscribe();
   ha.entitiesChanged();

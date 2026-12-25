@@ -4,6 +4,9 @@
 Pins pins;
 
 #define DEBOUNCE_MS  50
+#define VOLT_READ_MS 1000
+#define VOLT_SET_MS  5000
+#define VOLT_RATIO   (122.0f / 22.0f)     // 100k over 22k
 
 static uint32_t last_on = 0;     // bit per entity, for "same as before the restart"
 
@@ -11,6 +14,12 @@ bool Pins::allowed(int pin) {
   static const uint8_t OK[] = PIN_CHOICES;
   for (uint8_t p : OK) if (p == pin) return true;
   return false;
+}
+
+float Pins::readMv(int pin, int samples) {
+  uint32_t sum = 0;
+  for (int k = 0; k < samples; k++) sum += analogReadMilliVolts(pin);
+  return (float)sum / samples;
 }
 
 void Pins::begin() {
@@ -40,7 +49,7 @@ void Pins::configure(int i, const Entity& e) {
   GwLock l;
   Slot& s = _p[i];
   bool want = e.used && e.source == SRC_PIN && allowed(e.gpio);
-  bool same = want && s.active && s.pin == e.gpio && s.type == e.type && s.low == e.pin_low;
+  bool same = want && s.active && s.pin == e.gpio && s.type == e.type && s.low == e.pin_low && s.analog == (bool)e.analog;
   if (s.active && !same) pinMode(s.pin, INPUT);        // let go of the old one
   if (!want) { s.active = false; return; }
   bool was_on = s.on;
@@ -51,6 +60,19 @@ void Pins::configure(int i, const Entity& e) {
   s.boot = e.pin_boot;
   s.auto_off_s = e.auto_off_s;
   s.pulse_ms = e.pulse_ms;
+  s.analog = e.analog;
+  if (s.analog) {
+    s.ratio = e.ratio > 0 ? e.ratio : VOLT_RATIO;
+    if (!same) pinMode(s.pin, INPUT);
+    readMv(s.pin, 1);                       // the first one switches the pin over; let the capacitor settle
+    if (!same) delay(10);
+    s.mv = readMv(s.pin, 16);
+    s.on = false;
+    s.read_at = s.set_at = s.shared_at = millis();
+    s.shared = s.mv * s.ratio / 1000;
+    entities.setVolts(i, s.shared, s.mv > PIN_MAX_MV, true);
+    return;
+  }
   if (e.type == ENT_SENSOR) {
     if (!same) pinMode(s.pin, s.low ? INPUT_PULLUP : INPUT_PULLDOWN);
     if (!same) delay(1);
@@ -86,6 +108,18 @@ void Pins::loop() {
   for (int i = 0; i < GW_ENTITIES; i++) {
     Slot& s = _p[i];
     if (!s.active) continue;
+    if (s.analog) {
+      if (now - s.read_at < VOLT_READ_MS) continue;
+      s.read_at = now;
+      s.mv += (readMv(s.pin, 16) - s.mv) / 4;               // smooth: a pump starting shouldn't read as a dead battery
+      if (now - s.set_at < VOLT_SET_MS) continue;
+      s.set_at = now;
+      float v = s.mv * s.ratio / 1000;
+      bool share = fabsf(v - s.shared) >= 0.05f || now - s.shared_at >= 300000UL;
+      if (share) { s.shared = v; s.shared_at = now; }
+      entities.setVolts(i, v, s.mv > PIN_MAX_MV, share);
+      continue;
+    }
     if (s.type == ENT_SENSOR) {
       bool r = (digitalRead(s.pin) == HIGH) != (bool)s.low;
       if (r != s.raw) { s.raw = r; s.raw_at = now; }

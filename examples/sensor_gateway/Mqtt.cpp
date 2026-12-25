@@ -117,7 +117,7 @@ void Mqtt::forgetPin(int ent, const char* kw) {
   _pin_clear += String("pin/") + kw + "/state\n";
 }
 
-static const char* pinComponent(const Entity& e) { return e.type == ENT_SWITCH ? "switch" : e.type == ENT_BUTTON ? "button" : "binary_sensor"; }
+static const char* pinComponent(const Entity& e) { return e.type == ENT_SWITCH ? "switch" : e.type == ENT_BUTTON ? "button" : e.analog ? "sensor" : "binary_sensor"; }
 
 void Mqtt::pinDiscovery() {
   String id = nodeId(), base = gw_cfg.base_topic, clear;
@@ -127,7 +127,7 @@ void Mqtt::pinDiscovery() {
   Entity e;
   for (int i = 0; i < GW_ENTITIES; i++) {
     bool have = entities.get(i, e) && e.source == SRC_PIN && e.pin_share && gw_cfg.discovery;
-    static const char* COMPS[] = { "switch", "button", "binary_sensor" };
+    static const char* COMPS[] = { "switch", "button", "binary_sensor", "sensor" };
     for (const char* c : COMPS) {
       String topic = String(gw_cfg.disc_prefix) + "/" + c + "/" + id + "/pin" + i + "/config";
       if (!have || strcmp(c, pinComponent(e)) != 0) { if (forget & (1UL << i)) client.publish(topic.c_str(), "", true); continue; }
@@ -138,7 +138,12 @@ void Mqtt::pinDiscovery() {
       if (e.type != ENT_BUTTON) d["state_topic"] = t + "/state";
       if (e.type != ENT_SENSOR) d["command_topic"] = t + "/set";
       if (e.type == ENT_BUTTON) d["payload_press"] = "press";
-      else { d["payload_on"] = "on"; d["payload_off"] = "off"; }
+      else if (e.analog) {
+        d["device_class"] = "voltage";
+        d["unit_of_measurement"] = "V";
+        d["state_class"] = "measurement";
+        d["suggested_display_precision"] = 1;
+      } else { d["payload_on"] = "on"; d["payload_off"] = "off"; }
       d["availability_topic"] = base + "/status";
       JsonObject dev = d["device"].to<JsonObject>();
       dev["identifiers"][0] = id;
@@ -157,7 +162,7 @@ void Mqtt::publishPins() {
   Entity e;
   EntityState s;
   for (int i = 0; m && i < GW_ENTITIES; i++) {
-    if (!(m & (1UL << i)) || !entities.get(i, e, &s) || e.source != SRC_PIN || !e.pin_share || !s.valid || !Entities::hasState(e)) continue;
+    if (!(m & (1UL << i)) || !entities.get(i, e, &s) || e.source != SRC_PIN || !e.pin_share || !s.valid || !Entities::hasState(e) || (e.analog && !s.is_num)) continue;
     char suffix[40];
     snprintf(suffix, sizeof(suffix), "pin/%s/state", e.keyword);
     if (!sub(suffix, s.text, true)) { GwLock l; _pin_dirty |= 1UL << i; }

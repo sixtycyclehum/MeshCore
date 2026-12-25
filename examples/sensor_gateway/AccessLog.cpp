@@ -1,4 +1,5 @@
 #include "AccessLog.h"
+#include "Alerts.h"
 #include "Mqtt.h"
 
 #include <ArduinoJson.h>
@@ -63,6 +64,14 @@ int AccessLog::personIndex(const uint8_t* key) const {
   return -1;
 }
 
+bool AccessLog::person(int i, uint8_t* key, char* name, size_t sz) const {
+  GwLock l;
+  if (i < 0 || i >= GW_PEOPLE || !_people[i].used) return false;
+  memcpy(key, _people[i].key, 32);
+  copyStr(name, sz, _people[i].name);
+  return true;
+}
+
 static void toHex(char* out, const uint8_t* b, size_t n) {
   for (size_t i = 0; i < n; i++) sprintf(out + i * 2, "%02x", b[i]);
 }
@@ -108,8 +117,13 @@ bool AccessLog::peopleApply(const char* body, size_t len, String& err) {
   for (int i = 0; i < GW_PEOPLE; i++) for (int k = 0; k < i; k++)
     if (np[i].used && np[k].used && memcmp(np[i].key, np[k].key, 32) == 0) { err = String(np[i].name) + " and " + np[k].name + " have the same key"; return false; }
   if (!nvsSave("people", np, sizeof(np))) { err = "Couldn't save to flash"; return false; }
-  GwLock l;
-  memcpy(_people, np, sizeof(_people));
+  uint32_t gone = 0;
+  {
+    GwLock l;
+    for (int i = 0; i < GW_PEOPLE; i++) if (_people[i].used && (!np[i].used || memcmp(_people[i].key, np[i].key, 32) != 0)) gone |= 1UL << i;
+    memcpy(_people, np, sizeof(_people));
+  }
+  for (int i = 0; i < GW_PEOPLE; i++) if (gone & (1UL << i)) alerts.personGone(i);
   return true;
 }
 
@@ -218,6 +232,7 @@ uint32_t AccessLog::add(const Requester& r, const char* what, LogResult res) {
   if (r.src == SRC_WEB) copyStr(e.who, sizeof(e.who), "web page");
   else if (r.src == SRC_SERIAL) copyStr(e.who, sizeof(e.who), "serial console");
   else if (r.src == SRC_BUTTON) copyStr(e.who, sizeof(e.who), "button on the board");
+  else if (r.src == SRC_ALERT) snprintf(e.who, sizeof(e.who), "alert to %.24s", r.name);
   else if (r.src == SRC_CHANNEL) snprintf(e.who, sizeof(e.who), "%.18s on %.14s", r.name[0] ? r.name : "?", r.channel);
   else {
     int p = personIndex(r.key);
@@ -251,7 +266,7 @@ bool AccessLog::last(LogEntry& e) const {
 String AccessLog::logJson() const {
   JsonDocument d;
   JsonArray a = d["log"].to<JsonArray>();
-  static const char* SRC[] = { "channel", "DM", "command line", "web", "serial", "button" };
+  static const char* SRC[] = { "channel", "DM", "command line", "web", "serial", "button", "alert" };
   {
     GwLock l;
     for (uint32_t k = 0; k < LOG_SLOTS; k++) {
@@ -261,7 +276,7 @@ String AccessLog::logJson() const {
       JsonObject o = a.add<JsonObject>();
       o["id"] = e.id;
       o["time"] = e.epoch;
-      o["src"] = SRC[e.src < 6 ? e.src : 0];
+      o["src"] = SRC[e.src < 7 ? e.src : 0];
       o["who"] = String(e.who);     // copied: the document is serialized after the lock is gone
       o["what"] = String(e.what);
       o["result"] = resultName(e.result);

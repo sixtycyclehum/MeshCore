@@ -84,6 +84,8 @@ String botsJson() {
     o["key_hex"] = String(b.key_hex);
     o["trigger"] = String(b.trigger);
     o["tmpl"] = String(b.tmpl);
+    o["note"] = String(b.note);
+    o["ping"] = (bool)b.ping;
     o["scope_mode"] = b.scope_mode;
     o["region"] = String(b.region);
     o["region_only"] = (bool)b.region_only;
@@ -94,6 +96,10 @@ String botsJson() {
   String out;
   serializeJson(d, out);
   return out;
+}
+
+bool botIsPublic(const Bot& b) {     // 8b33... is the Public key: pasting it under another name is still Public
+  return b.key_hex[0] ? strcasecmp(b.key_hex, "8b3387e9c5cdea6ac9e5edbaa115cd72") == 0 : strcasecmp(b.channel, "public") == 0;
 }
 
 bool botApply(const char* body, size_t len, String& err) {
@@ -109,11 +115,15 @@ bool botApply(const char* body, size_t len, String& err) {
   if (k[0] && !isHex(k, 32)) { err = "Channel key must be 32 hex characters (or blank)"; return false; }
   copyStr(b.key_hex, sizeof(b.key_hex), k);
   fixHashtag(b);
+  b.ping = d["ping"] | false;
   cleanText(b.trigger, sizeof(b.trigger), d["trigger"] | "");
   if (strchr(b.trigger, ' ')) { err = "The status word must be a single word"; return false; }
   if (b.trigger[0] && entities.find(b.trigger) >= 0) { err = String("\"") + b.trigger + "\" is already an entity keyword"; return false; }
+  if (b.ping && (!strcasecmp(b.trigger, "ping") || !strcasecmp(b.trigger, "path"))) { err = String("\"") + b.trigger + "\" is already answered by ping and path"; return false; }
   if (strlen(d["tmpl"] | "") >= sizeof(b.tmpl)) { err = "The template can be up to 159 characters"; return false; }
   copyStr(b.tmpl, sizeof(b.tmpl), d["tmpl"] | "");
+  cleanText(b.note, sizeof(b.note), d["note"] | "");
+  utf8Trim(b.note, sizeof(b.note) - 1);
   b.scope_mode = constrain((int)(d["scope_mode"] | 0), 0, 3);
   cleanText(b.region, sizeof(b.region), d["region"] | "");
   b.region_only = d["region_only"] | false;
@@ -124,8 +134,7 @@ bool botApply(const char* body, size_t len, String& err) {
     bool is_public = strcasecmp(b.channel, "public") == 0;
     if (!b.channel[0]) { err = "The bot needs a channel"; return false; }
     if (!b.key_hex[0] && b.channel[0] != '#' && !is_public) { err = "Channel must be a #hashtag, Public, or have a key"; return false; }
-    // 8b33... is the Public key: pasting it under another name is still Public
-    if (b.can_control && ((is_public && !b.key_hex[0]) || strcasecmp(b.key_hex, "8b3387e9c5cdea6ac9e5edbaa115cd72") == 0)) {
+    if (b.can_control && botIsPublic(b)) {
       err = "Control can't be turned on for the Public channel: everyone has its key"; return false;
     }
     if (b.scope_mode == 2 && !b.region[0]) { err = "Pick a region name"; return false; }

@@ -20,6 +20,8 @@ struct Bot {
   char     trigger[16];        // word that gets the status template; blank = none
   char     region[32];
   char     tmpl[GW_TEMPLATE_LEN];
+  char     note[80];           // since 0.4.0: the owner's own reminder, web page only
+  uint8_t  ping;               // answers "ping" and "path"
   // ---- append new fields below ----
 };
 
@@ -28,6 +30,7 @@ bool   botGet(int i, Bot& b);                    // copy; false if not enabled
 String botsJson();
 bool   botApply(const char* body, size_t len, String& err);
 void   botsForgetEntity(int ent);
+bool   botIsPublic(const Bot& b);                // by name or by key
 bool   botEnable(int i, bool on);                // "bot 1 off" from the Command Line
 uint32_t botsVersion();                          // changes when channel keys need re-deriving
 

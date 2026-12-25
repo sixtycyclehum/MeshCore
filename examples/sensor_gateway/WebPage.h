@@ -94,13 +94,18 @@ code{font:12.5px ui-monospace,Menlo,Consolas,monospace}
 <form id="ef" hidden><section><h2 id="etitle">Entity</h2>
 <div class="form">
 <div><label>Connected to</label><select name="source"><option value="ha">Home Assistant</option><option value="mqtt">An MQTT topic</option><option value="pin">A pin on this board</option><option value="combo">Other entities, combined</option></select></div>
-<div id="tybox"><label>Type</label><select name="type"><option>switch</option><option>lock</option><option>sensor</option><option>number</option><option>cover</option><option>button</option></select></div>
+<div id="tybox"><label>Type</label><select name="type"><option>switch</option><option>lock</option><option>sensor</option><option>number</option><option>cover</option><option>button</option><option>voltage</option></select></div>
 <div><label>Keyword (what people send)</label><input name="keyword" maxlength="15" autocapitalize="off" spellcheck="false" placeholder="shoplights" required></div>
 <div><label>Name (shown in replies)</label><input name="name" maxlength="23" placeholder="Shop lights"></div>
 </div>
 <fieldset id="pinset2"><legend>Pin</legend><div class="form">
 <div><label>GPIO</label><select name="gpio"><option>2</option><option>4</option><option>5</option><option>6</option><option>7</option></select></div>
-<div><label id="lowl">On means</label><select name="pin_low"><option value="0"></option><option value="1"></option></select></div>
+<div class="pvo"><label>Battery type</label><select name="battery"><option value="0">Not a battery, just volts</option><option value="1">12 V lead-acid or AGM</option><option value="2">12 V LiFePO4</option></select></div>
+<div class="pvb"><label>Very low under (V)</label><input name="v_vlow" type="number" step="any" min="0"></div>
+<div class="pvb"><label>Low under (V)</label><input name="v_low" type="number" step="any" min="0"></div>
+<div class="pvb"><label>Charging from (V)</label><input name="v_chg" type="number" step="any" min="0"></div>
+<div class="pvo"><label>What a multimeter reads now (V) <span id="calset"></span></label><input name="meter_v" type="number" step="any" min="0" max="100" placeholder="12.63"></div>
+<div class="pno"><label id="lowl">On means</label><select name="pin_low"><option value="0"></option><option value="1"></option></select></div>
 <div class="psw"><label>When the board starts</label><select name="pin_boot"><option value="0">Off</option><option value="1">On</option><option value="2">Same as before</option></select></div>
 <div class="psw"><label>Turn off by itself after (seconds, 0 = never)</label><input name="auto_off_s" type="number" min="0" max="43200"></div>
 <div class="pbt"><label>Press lasts (milliseconds)</label><input name="pulse_ms" type="number" min="50" max="10000"></div>
@@ -139,6 +144,10 @@ code{font:12.5px ui-monospace,Menlo,Consolas,monospace}
 <div id="lppbox"><label>In telemetry as</label><select name="lpp_type"><option value="none">Not in telemetry</option><option>temperature</option><option>humidity</option><option>pressure</option><option>voltage</option><option>current</option><option>power</option><option>energy</option><option>percentage</option><option>luminosity</option><option>analog</option><option>generic</option><option>distance</option><option>direction</option><option>concentration</option><option>switch</option></select></div>
 <div id="lppch"><label>Telemetry channel (2–255)</label><input name="lpp_channel" type="number" min="0" max="255"></div>
 </div><p class="note" id="lppnote">Temperature is sent as °C and pressure as hPa; apps convert. Point the entity at a topic in those units.</p></fieldset>
+<fieldset id="alset"><legend>Alerts</legend><div id="als"></div>
+<div class="bar" style="margin-top:0"><button type="button" class="ghost sm" id="aladd">Add alert</button></div>
+<p class="note">Sends a message by itself when the number crosses the limit. Blank message = name, state and limit. In your own text, {state}, {name} and {limit} get filled in. To message a person, add them under People first, and have them log in to this node once so it can tell whether the message arrived.</p></fieldset>
+<div style="margin-top:14px"><label for="enote">Notes (only shown on this page)</label><input name="note" id="enote" maxlength="79" placeholder="Wiring, location, date fitted"></div>
 <div class="bar"><button type="submit">Save entity</button><button type="button" class="ghost" id="ecancel">Cancel</button><button type="button" class="del" id="edel">Delete</button><span id="emsg"></span></div>
 </section></form>
 </div>
@@ -266,8 +275,8 @@ function actsHtml(e){if(!e.writable)return '<span class="old">read-only</span>';
  return (e.words||[]).map(w=>`<button type="button" class="ghost" data-cmd="${esc(e.keyword+'.'+w)}">${esc(w)}</button>`).join('')+
  (e.type=='number'?`<input type="number" step="any" min="${e.min}" max="${e.max}" aria-label="${esc(e.name)} value" placeholder="${e.min}–${e.max}"><button type="button" class="ghost" data-num="${esc(e.keyword)}">set</button>`:'')}
 async function loadEnts(){ents=(await get('/api/entities')).entities;
- const s=JSON.stringify(ents.map(e=>[e.gpio,e.ha,e.i,e.keyword,e.name,e.words,e.writable,e.min,e.max,e.type]));
- if(s!=sig){sig=s;$('#cnew').hidden=!ents.some(e=>e.writable&&!e.parts);$('#elist').innerHTML=ents.map(e=>`<tr><td>${esc(e.name)}<br><span class="kw">${esc(e.keyword)}${e.parts?' · combined':e.gpio?` · GPIO ${e.gpio}`:e.ha?`<span class="src"> · ${esc(e.ha)}</span>`:''}</span></td><td id="st${e.i}"></td><td><div class="acts">${actsHtml(e)}</div><div class="res" id="rs${e.i}" role="status"></div></td><td><button type="button" class="ghost sm" data-edit="${e.i}">Edit</button></td></tr>`).join('')||'<tr><td colspan="4" class="old">None yet. Add something from Home Assistant to get started.</td></tr>';
+ const s=JSON.stringify(ents.map(e=>[e.note,e.gpio,e.ha,e.i,e.keyword,e.name,e.words,e.writable,e.min,e.max,e.type]));
+ if(s!=sig){sig=s;$('#cnew').hidden=!ents.some(e=>e.writable&&!e.parts);$('#elist').innerHTML=ents.map(e=>`<tr><td>${esc(e.name)}<br><span class="kw">${esc(e.keyword)}${e.parts?' · combined':e.gpio?` · GPIO ${e.gpio}`:e.ha?`<span class="src"> · ${esc(e.ha)}</span>`:''}</span>${e.note?`<br><span class="old" style="font-size:13px">${esc(e.note)}</span>`:''}</td><td id="st${e.i}"></td><td><div class="acts">${actsHtml(e)}</div><div class="res" id="rs${e.i}" role="status"></div></td><td><button type="button" class="ghost sm" data-edit="${e.i}">Edit</button></td></tr>`).join('')||'<tr><td colspan="4" class="old">None yet. Add something from Home Assistant to get started.</td></tr>';
   $$('#elist [data-edit]').forEach(b=>b.onclick=()=>edit(+b.dataset.edit));
   $$('#elist [data-cmd]').forEach(b=>b.onclick=()=>test(b,b.dataset.cmd));
   $$('#elist [data-num]').forEach(b=>b.onclick=()=>{const v=b.previousElementSibling.value;if(v!=='')test(b,b.dataset.num+'.'+v)});}
@@ -277,7 +286,7 @@ async function test(b,cmd){const e=ents.find(x=>x.keyword==cmd.split('.')[0]);if
 
 // ---------- entity editor ----------
 const DEF={switch:[['on','ON','on'],['off','OFF','off']],lock:[['lock','LOCK','locked'],['unlock','UNLOCK','unlocked',1]],
- cover:[['open','OPEN','open'],['close','CLOSE','closed'],['stop','STOP','*']],button:[['press','PRESS','']],number:[],sensor:[]};
+ cover:[['open','OPEN','open'],['close','CLOSE','closed'],['stop','STOP','*']],button:[['press','PRESS','']],number:[],sensor:[],voltage:[]};
 const DEFTIME={cover:30};
 function valRow(v){const tr=document.createElement('tr');tr.innerHTML=`<td><input data-v="word" maxlength="11" autocapitalize="off" spellcheck="false" aria-label="Word" value="${esc(v[0])}"></td><td class="vp"><input data-v="payload" maxlength="47" autocapitalize="off" spellcheck="false" aria-label="Payload" value="${esc(v[1])}"></td><td><input data-v="state" maxlength="23" autocapitalize="off" spellcheck="false" aria-label="State" value="${esc(v[2])}"></td><td class="vg"><input type="checkbox" data-v="guarded" aria-label="Extra step" ${v[3]?'checked':''}></td><td><button type="button" class="ghost sm">Remove</button></td>`;
  tr.querySelector('button').onclick=()=>{tr.remove();sync()};$('#vals').appendChild(tr)}
@@ -295,11 +304,34 @@ function cmdCard(v){const d=document.createElement('div'),n=++cid,r=v.run||[],tw
 <div><label for="cp${n}">Reply text (optional)</label><input id="cp${n}" data-c="payload" maxlength="47" value="${esc(v.payload||'')}"></div>
 <div class="chk cg"><input type="checkbox" data-c="guarded" id="cg${n}" ${v.guarded?'checked':''}><label for="cg${n}" style="margin:0;color:var(--ink)">Needs the extra step</label></div></div>
 <button type="button" class="ghost sm" style="margin-top:8px">Remove</button>`;d.querySelector('button').onclick=()=>{d.remove();sync()};$('#cmds').appendChild(d)}
+const BLIM={1:[11.6,12.1,13.1],2:[12,12.8,13.7]};
+function battLimits(){const l=BLIM[ef.battery.value]||['','',''];ef.v_vlow.value=l[0];ef.v_low.value=l[1];ef.v_chg.value=l[2]}
+// alerts: a card each
+let aid=0;
+function alCard(a,k){const d=document.createElement('div'),n=++aid,f=(l,h)=>`<div><label>${l}</label>${h}</div>`,volt=ef.type.value=='voltage';d.className='cmd';if(k!=null)d.dataset.n=k;
+ const to=bots.map((b,i)=>b.enabled&&b.channel.toLowerCase()!='public'&&b.key_hex.toLowerCase()!='8b3387e9c5cdea6ac9e5edbaa115cd72'?`<option value="b${i}">Channel: ${esc(b.channel)}</option>`:'').join('')+people.map(p=>`<option value="p${p.i}">DM: ${esc(p.name)}</option>`).join('');
+ d.innerHTML=`<div class="form">${f('When it goes','<select data-a="above"><option value="0">Below</option><option value="1">Above</option></select>')}
+${f('Limit',`<input data-a="limit" type="number" step="any" value="${a.limit??''}" placeholder="${volt?'12.1':''}">`)}
+${f('For at least (seconds)',`<input data-a="hold_s" type="number" min="0" max="3600" value="${a.hold_s??30}">`)}
+${f('Send to',`<select data-a="to"><option value="">Pick who gets it</option>${to}</select>`)}
+${f('Message (optional)',`<input data-a="text" maxlength="79" value="${esc(a.text||'')}" placeholder="{name}: {state}">`)}
+${f('Repeat how many times (0 = never)',`<input data-a="repeats" type="number" min="0" max="100" value="${a.repeats??0}">`)}
+<div class="arp"><label>Minutes between repeats</label><input data-a="every_min" type="number" min="1" max="10080" value="${a.every_min??60}"></div>
+${f('Back to normal once past the limit by',`<input data-a="margin" type="number" step="any" min="0" value="${a.margin??(volt?0.3:1)}">`)}
+<div class="chk"><input type="checkbox" data-a="tell_back" id="ab${n}" ${a.tell_back?'checked':''}><label for="ab${n}" style="margin:0;color:var(--ink)">Also say when it's back to normal</label></div></div>
+<div class="bar" style="margin-top:8px"><button type="button" class="ghost sm" data-t>Send a test</button><button type="button" class="ghost sm" data-r>Remove</button><span class="note" style="margin:0">${a.on?'Limit crossed now':''}</span></div>`;
+ const q=x=>d.querySelector(`[data-a=${x}]`);q('above').value=a.above?'1':'0';q('to').value=a.to||'';const rp=()=>d.querySelector('.arp').style.display=+q('repeats').value>0?'':'none';rp();q('repeats').oninput=rp;d.addEventListener('input',()=>{delete d.dataset.n});
+ d.querySelector('[data-r]').onclick=()=>{d.remove();$$('#als .cmd').forEach(x=>{delete x.dataset.n});sync()};
+ d.querySelector('[data-t]').onclick=async()=>{const m=d.querySelector('.bar .note');if(d.dataset.n==null){m.textContent='Save the entity first, then test';return}const r=await post('/api/alert-test',{i:cur.i,n:+d.dataset.n});m.textContent=r.ok?'Test on its way':r.error||'Failed'};
+ $('#als').appendChild(d)}
+const almsgs=()=>$$('#als .cmd').map(d=>{const q=x=>d.querySelector(`[data-a=${x}]`),o={above:q('above').value=='1',to:q('to').value,text:q('text').value.trim(),tell_back:q('tell_back').checked};if(q('limit').value!=='')o.limit=+q('limit').value;['hold_s','repeats','every_min','margin'].forEach(k=>o[k]=+q(k).value);return o});
+const canAlert=()=>['voltage','number','sensor'].includes(ef.type.value)&&ef.source.value!='combo'&&!(ef.source.value=='pin'&&ef.type.value!='voltage');
+$('#aladd').onclick=()=>{alCard({});sync()};
 const cmds=()=>$$('#cmds .cmd').map(d=>{const g=k=>d.querySelector(`[data-c=${k}]`),w=g('word').value.trim().toLowerCase(),wait=ef.state_from.value!='-1'&&g('wait').value=='1';return{word:w,run:[g('first').value,g('run').value].filter(Boolean),wait,state:wait?g('state').value.trim():'',payload:g('payload').value.trim(),guarded:g('guarded').checked,main:g('run').value}});
 $('#cadd').onclick=()=>{cmdCard({});sync()};
 $('#cnew').onclick=()=>edit(-1,true);
 function sync(){const combo=ef.source.value=='combo';if(combo)syncCombo();else syncOne();
- $('#cset').hidden=$('#sfbox').hidden=!combo;$('#tybox').hidden=$('#lppbox').hidden=combo;$('#stset').hidden=combo?false:$('#stset').hidden}
+ $('#cset').hidden=$('#sfbox').hidden=!combo;$('#tybox').hidden=$('#lppbox').hidden=combo;$('#stset').hidden=combo?false:$('#stset').hidden;$('#alset').hidden=!canAlert();$('#aladd').disabled=$$('#als .cmd').length>=6}
 function syncCombo(){const has=ef.state_from.value!='-1',src=ents.find(e=>e.i==ef.state_from.value);
  $('#pinset2').hidden=$('#vset').hidden=true;$('#ctl').hidden=$('#ctlbody').hidden=false;$$('.mq,.num').forEach(x=>x.style.display='none');$('#lppch').style.display=$('#lppnote').style.display='none';
  $('#stl2').innerHTML=[...new Set(((src||{}).states||[]).map(x=>x.toLowerCase()))].map(x=>`<option value="${esc(x)}">`).join('');
@@ -307,15 +339,15 @@ function syncCombo(){const has=ef.state_from.value!='-1',src=ents.find(e=>e.i==e
  $('#tmbox').style.display=waits?'':'none';$('#cadd').disabled=cs.length>=6;$('#pinbox').style.display=ef.guard.value=='1'?'':'none';
  $('#peep').hidden=!(people.length&&(ef.read_level.value=='2'||ef.write_level.value=='2'));wnote()}
 function syncOne(){const pin=ef.source.value=='pin';
- [...ef.type.options].forEach(o=>{o.disabled=o.hidden=pin&&!['switch','button','sensor'].includes(o.text)});if(ef.type.selectedOptions[0]?.disabled)ef.type.value='switch';
- const t=ef.type.value,sensor=t=='sensor',w=(pin||ef.writable.checked)&&!sensor;
+ [...ef.type.options].forEach(o=>{o.disabled=o.hidden=pin?!['switch','button','sensor','voltage'].includes(o.text):o.text=='voltage'});if(ef.type.selectedOptions[0]?.disabled)ef.type.value='switch';
+ const t=ef.type.value,volt=t=='voltage',sensor=t=='sensor'||volt,w=(pin||ef.writable.checked)&&!sensor;
  $('#pinset2').hidden=!pin;const hs=ef.source.value=='ha';$$('.mq').forEach(x=>x.style.display=pin||(hs&&!x.classList.contains('hq'))?'none':'');
  $('#stl').textContent=hs?'Home Assistant entity':'State topic';$('#jkl').textContent=hs?'Attribute (blank = the state)':'JSON key (blank = whole payload)';$('#vph').textContent=hs?'Action':'Payload to send';
  ef.source.options[0].disabled=!cur.used||cur.source!='ha';$$('.psw').forEach(x=>x.style.display=t=='switch'?'':'none');$$('.pbt').forEach(x=>x.style.display=t=='button'?'':'none');
- $('#stset').hidden=pin&&t=='button';
+ $$('.pvo').forEach(x=>x.style.display=volt?'':'none');$$('.pvb').forEach(x=>x.style.display=volt&&ef.battery.value!='0'?'':'none');$$('.pno').forEach(x=>x.style.display=volt?'none':'');$('#stset').hidden=pin&&t=='button';
  $('#lowl').textContent=sensor?'Wired to':'On means';ef.pin_low.options[0].text=sensor?'3.3 V (on = high)':'Pin goes high';ef.pin_low.options[1].text=sensor?'GND, like a door contact (on = closed)':'Pin goes low (many relay boards)';
- $('#pnote').textContent=(sensor?'Never more than 3.3 V on a pin.':'A pin can only signal a relay board or MOSFET, never power something itself. Pins float while the board restarts, so test with nothing dangerous attached.')+' Works with no Wi-Fi or Home Assistant.';
- $('#vset').hidden=pin&&!sensor&&ef.guard.value=='0';$$('#vals tr').forEach(tr=>{tr.querySelector('[data-v=word]').readOnly=pin&&!sensor;tr.querySelector('[data-v=state]').readOnly=pin&&!sensor;tr.lastElementChild.style.display=pin&&!sensor?'none':''});$('#vadd').style.display=pin&&!sensor?'none':'';
+ $('#pnote').textContent=volt?'For a 12 V battery: 100 kΩ from battery + to the pin, 22 kΩ from the pin to GND, and 100 nF across the 22 kΩ. Join battery − to GND. Before connecting the pin, check that the middle point reads under 3 V. Enter a multimeter reading of the battery for best accuracy.':(sensor?'Never more than 3.3 V on a pin.':'A pin can only signal a relay board or MOSFET, never power something itself. Pins float while the board restarts, so test with nothing dangerous attached.')+' Works with no Wi-Fi or Home Assistant.';
+ $('#vset').hidden=volt||pin&&!sensor&&ef.guard.value=='0';$$('#vals tr').forEach(tr=>{tr.querySelector('[data-v=word]').readOnly=pin&&!sensor;tr.querySelector('[data-v=state]').readOnly=pin&&!sensor;tr.lastElementChild.style.display=pin&&!sensor?'none':''});$('#vadd').style.display=pin&&!sensor?'none':'';
  $('#ctl').hidden=sensor;$('#ctlbody').hidden=!w;$$('.num').forEach(x=>x.style.display=t=='number'?'':'none');
  $$('.vp').forEach(x=>x.style.display=w&&!pin?'':'none');$$('.vg').forEach(x=>x.style.display=w&&ef.guard.value!='0'?'':'none');
  $('#pinbox').style.display=ef.guard.value=='1'?'':'none';$('#lppch').style.display=ef.lpp_type.value=='none'?'none':'';$('#lppnote').style.display=ef.lpp_type.value=='none'?'none':'';
@@ -329,19 +361,19 @@ function wnote(){const n={0:'For anyone on a channel whose bot offers this and a
  $('#wnote').textContent=n[ef.write_level.value]}
 // choosing an extra step protects something: with nothing ticked it would silently do nothing
 const guardAll=()=>{const c=$$(ef.source.value=='combo'?'#cmds [data-c=guarded]':'#vals [data-v=guarded]');if(ef.guard.value!='0'&&c.length&&!c.some(x=>x.checked))c.forEach(x=>x.checked=true)};
-ef.addEventListener('change',e=>{if(e.target==ef.guard)guardAll();if(e.target==ef.source&&ef.source.value=='combo'){newCombo();sync();return}if(e.target==ef.source){if(ef.source.value=='pin'&&!ef.gpio.value)ef.gpio.value=[...ef.gpio.options].map(o=>o.text).find(g=>!ents.some(x=>x.gpio==g))||'';sync();if(!cur.used&&ef.source.value=='pin'){ef.pin_low.value=ef.type.value=='sensor'?'1':'0'}setVals()}
+ef.addEventListener('change',e=>{if(e.target==ef.guard)guardAll();if(e.target==ef.battery)battLimits();if(e.target==ef.source&&ef.source.value=='combo'){newCombo();sync();return}if(e.target==ef.source){if(ef.source.value=='pin'&&!ef.gpio.value)ef.gpio.value=[...ef.gpio.options].map(o=>o.text).find(g=>!ents.some(x=>x.gpio==g))||'';sync();if(!cur.used&&ef.source.value=='pin'){ef.pin_low.value=ef.type.value=='sensor'?'1':'0'}setVals()}
  if(e.target==ef.type){if(ef.source.value=='pin'){ef.pin_low.value=ef.type.value=='sensor'?'1':'0';setVals()}const t=ef.type.value;if(!cur.used||!$$('#vals tr').length||Object.keys(DEF).some(same)){$('#vals').innerHTML='';DEF[t].forEach(valRow);ef.guard.value=t=='lock'&&ef.guard.value=='0'?'2':ef.guard.value;ef.timeout_s.value=DEFTIME[t]||8}
- if(!cur.used)ef.writable.checked=t!='sensor'}sync()});
-function setVals(){const t=ef.type.value;if(ef.source.value=='pin'){$('#vals').innerHTML='';({switch:[['on','','on'],['off','','off']],button:[['press','','press']],sensor:[]}[t]||[]).forEach(valRow)}else if(Object.keys(DEF).includes(t)){$('#vals').innerHTML='';DEF[t].forEach(valRow)}}
+ if(!cur.used)ef.writable.checked=t!='sensor'&&t!='voltage'}sync()});
+function setVals(){const t=ef.type.value;if(ef.source.value=='pin'){$('#vals').innerHTML='';({switch:[['on','','on'],['off','','off']],button:[['press','','press']],sensor:[],voltage:[]}[t]||[]).forEach(valRow)}else if(Object.keys(DEF).includes(t)){$('#vals').innerHTML='';DEF[t].forEach(valRow)}}
 let cmdTouched=false;ef.cmd_topic.addEventListener('input',()=>cmdTouched=true);
 ef.keyword.addEventListener('input',()=>{if(!cmdTouched&&!cur.used&&ef.source.value!='ha')ef.cmd_topic.value=ef.keyword.value?`${cfg.base_topic}/set/${ef.keyword.value.toLowerCase()}`:''});
 // first guess for a new one: entities called "open" and "close" become those commands
 function newCombo(){if($$('#cmds .cmd').length)return;ef.timeout_s.value=30;const l=ents.filter(e=>['open','close','stop','on','off','up','down','lock','unlock','start'].includes(e.keyword)&&e.writable&&!e.parts&&(e.words||[]).length);
  (l.length?l.slice(0,6).map(e=>({word:e.keyword,run:[e.keyword+'.'+e.words[0]]})):[{}]).forEach(cmdCard)}
-async function edit(i,combo){$('#hap2').hidden=true;await loadPeople();cur=await get('/api/entity?i='+i);cmdTouched=false;
+async function edit(i,combo){$('#hap2').hidden=true;await loadPeople();bots=(await get('/api/bots')).bots;cur=await get('/api/entity?i='+i);cmdTouched=false;
  $('#cmds').innerHTML='';ef.state_from.innerHTML='<option value="-1">Nothing, it has no state</option>'+ents.filter(e=>e.has_state&&!e.parts&&e.i!=(cur.used?cur.i:-1)).map(e=>`<option value="${e.i}">${esc(e.name)} (${esc(e.keyword)})</option>`).join('');if(combo)cur.source='combo';
  for(const el of ef.elements){if(!el.name||!(el.name in cur))continue;if(el.type=='checkbox')el.checked=!!cur[el.name];else el.value=cur[el.name]}
- ef.pin.value='';$('#pinset').textContent=cur.pin_set?'(set, blank keeps it)':'';
+ if(!cur.battery)battLimits();$('#als').innerHTML='';(cur.alerts||[]).forEach(alCard);ef.meter_v.value='';$('#calset').textContent=cur.calibrated?'(set, blank keeps it)':'';ef.pin.value='';$('#pinset').textContent=cur.pin_set?'(set, blank keeps it)':'';
  $('#epeople').innerHTML=people.map(p=>`<label class="chk"><input type="checkbox" data-p="${p.i}" ${cur.people>>p.i&1?'checked':''}>${esc(p.name)}</label>`).join('');
  if(cur.source=='combo'){if(cur.used)cur.values.forEach(cmdCard);else newCombo()}
  $('#vals').innerHTML='';(cur.used&&cur.source!='combo'?cur.values.map(v=>[v.word,v.payload,v.state,v.guarded]):DEF.switch).forEach(valRow);
@@ -350,7 +382,7 @@ async function edit(i,combo){$('#hap2').hidden=true;await loadPeople();cur=await
 $('#enew').onclick=()=>edit(-1);$('#ecancel').onclick=()=>ef.hidden=true;$('#vadd').onclick=()=>{valRow(['','','']);sync()};
 ef.addEventListener('submit',async e=>{e.preventDefault();const b={i:cur.used?cur.i:-1,used:true};
  for(const el of ef.elements){if(!el.name)continue;b[el.name]=el.type=='checkbox'?el.checked:(el.type=='number'||(el.tagName=='SELECT'&&/^-?\d+$/.test(el.value)))?Number(el.value):el.value.trim()}
- if(b.source=='pin')b.writable=b.type!='sensor';b.values=vals();if(b.source=='combo'){b.values=cmds();const x=b.values.find(v=>v.word&&!v.main)||b.values.find(v=>!v.word&&v.main);if(x){say('#emsg',false,x.word?`Pick what "${x.word}" runs`:`Fill in what people send for ${x.main}`);return}}let m=cur.people;$$('#epeople [data-p]').forEach(c=>{m=c.checked?m|1<<c.dataset.p:m&~(1<<c.dataset.p)});b.people=m;
+ if(b.source=='pin')b.writable=b.type!='sensor'&&b.type!='voltage';b.values=vals();if(b.source=='combo'){b.values=cmds();const x=b.values.find(v=>v.word&&!v.main)||b.values.find(v=>!v.word&&v.main);if(x){say('#emsg',false,x.word?`Pick what "${x.word}" runs`:`Fill in what people send for ${x.main}`);return}}let m=cur.people;$$('#epeople [data-p]').forEach(c=>{m=c.checked?m|1<<c.dataset.p:m&~(1<<c.dataset.p)});b.people=m;b.alerts=canAlert()?almsgs():[];
  say('#emsg',null,'Saving…');const r=await post('/api/entity',b);if(r.ok){ef.hidden=true;loadEnts()}else say('#emsg',false,r.error||'Save failed')});
 $('#edel').onclick=async()=>{if(!confirm(`Delete ${cur.name}? It also comes off every channel bot.`))return;const r=await post('/api/entity',{i:cur.i,used:false});if(r.ok){ef.hidden=true;loadEnts()}else say('#emsg',false,r.error)};
 
@@ -407,6 +439,7 @@ const has=(m,i)=>Math.floor(m/2**i)%2==1;
 function botHtml(b,i){return `<details class="slot" data-b="${i}"><summary><span class="dot ${b.enabled?'connected':''}"></span><span class="sn">${i+1}. ${esc(b.channel||'(unused)')}</span><span class="sh">${b.enabled?ents.filter(e=>has(b.entities,e.i)).map(e=>esc(e.keyword)).join(', ')||'no entities chosen':''}</span><span class="st">${b.enabled?(b.can_control?'read + control':'read only'):'off'}</span></summary><div class="slotbody"><div class="form">
  <div class="chk"><input type="checkbox" data-k="enabled" id="be${i}" ${b.enabled?'checked':''}><label for="be${i}" style="margin:0;color:var(--ink)">Enabled</label></div>
  <div class="chk"><input type="checkbox" data-k="can_control" id="bc${i}" ${b.can_control?'checked':''}><label for="bc${i}" style="margin:0;color:var(--ink)">Allow control from this channel</label></div>
+ <div class="chk"><input type="checkbox" data-k="ping" id="bp${i}" ${b.ping?'checked':''}><label for="bp${i}" style="margin:0;color:var(--ink)">Answer ping and path</label></div>
  <div><label>Channel (#hashtag in lower case, Public, or a name)</label><input data-k="channel" maxlength="31" value="${esc(b.channel)}"></div>
  <div><label>Private key (32 hex, blank for #/Public)</label><input data-k="key_hex" maxlength="32" value="${esc(b.key_hex)}" autocomplete="off" spellcheck="false"></div>
  <div><label>Reply region</label><select data-k="scope_mode"><option value="0">Same as request</option><option value="1">Node default</option><option value="2">This region:</option><option value="3">No region</option></select></div>
@@ -416,9 +449,9 @@ function botHtml(b,i){return `<details class="slot" data-b="${i}"><summary><span
  <fieldset><legend>Entities on this channel</legend><div class="checks">${ents.map(e=>`<label class="chk"><input type="checkbox" data-e="${e.i}" ${has(b.entities,e.i)?'checked':''}>${esc(e.name)}</label>`).join('')||'<span class="old">Add entities first.</span>'}</div><p class="note bwarn"></p></fieldset>
  <fieldset class="says"><legend>What people can send here</legend><div class="scroll"><table><tbody class="bsays"></tbody></table></div></fieldset>
  <fieldset><legend>Status shortcut (optional)</legend><p class="note" style="margin:0 0 10px">One word that reports several things in a single reply. It only reports, it never switches anything. Leave the word blank if you don't need it.</p><div class="form"><div><label>Shortcut word (blank = off)</label><input data-k="trigger" maxlength="15" value="${esc(b.trigger)}" placeholder="home"></div>
- <div><label>Min seconds between shortcut or list replies</label><input data-k="cooldown_s" type="number" min="0" max="3600" value="${b.cooldown_s}"></div></div>
+ <div><label>Min seconds between replies to shortcut, list or ping</label><input data-k="cooldown_s" type="number" min="0" max="3600" value="${b.cooldown_s}"></div></div>
  <div class="tpl"><label>What it replies (click a button to insert a value)</label><textarea data-k="tmpl" placeholder="Shop {shoplights}, door {door}">${esc(b.tmpl)}</textarea><div class="toks"></div><div class="prev"><span class="n"></span><span class="pt">…</span></div></div></fieldset>
- <div class="bar"><button type="button" class="bsave">Save bot</button><span class="bmsg" id="bm${i}"></span></div></div></details>`}
+ <div style="margin-top:14px"><label for="bn${i}">Notes (only shown on this page)</label><input data-k="note" id="bn${i}" maxlength="79" value="${esc(b.note||'')}" placeholder="Who has this channel's key"></div><div class="bar"><button type="button" class="bsave">Save bot</button><span class="bmsg" id="bm${i}"></span></div></div></details>`}
 // the messages this bot will answer, from what's ticked right now
 function says(q,on){const L=[],ctl=q('can_control').checked,pub=q('channel').value.trim().toLowerCase()=='public'&&!q('key_hex').value;
  on.forEach(e=>{const rd=e.read==0&&e.has_state,wr=ctl&&!pub&&e.writable&&e.write==0;
@@ -426,8 +459,9 @@ function says(q,on){const L=[],ctl=q('can_control').checked,pub=q('channel').val
   if(wr){const w=(e.words||[]).map(x=>e.keyword+'.'+x);if(e.type=='number')w.push(e.keyword+'.'+e.min);
    L.push([w,`${e.name}: controls it`+(e.type=='number'?` (numbers ${e.min} to ${e.max})`:'')+(e.guard==1?', and may ask for the PIN':e.guard==2?', and may ask to confirm':'')])}});
  const t=q('trigger').value.trim();if(t)L.push([[t],q('tmpl').value.trim()?'Status shortcut: sends the reply below':'Status shortcut: needs a reply below before you can save']);
+ if(q('ping').checked)L.push([['ping'],'Says it heard you, over how many hops'],[['path'],'Lists the repeaters your message came through']);
  if(L.length)L.push([[pub?'!list':'list'],'Lists what works on this channel']);
- return L.length?L:[[[],'Nothing yet. Tick an entity above.']]}
+ return L.length?L:[[[],'Nothing yet. Tick something above.']]}
 function wireBot(d){const i=+d.dataset.b,q=k=>d.querySelector(`[data-k=${k}]`),ta=q('tmpl');q('scope_mode').value=bots[i].scope_mode;
  const later=()=>{clearTimeout(pv.get(i));pv.set(i,setTimeout(()=>preview(d),400))};
  const dirty=()=>{d.dataset.dirty=1;const t=d.querySelector('.st');t.textContent='not saved yet';t.classList.add('unsaved');const m=d.querySelector('#bm'+i);m.className='unsaved';m.textContent='Not saved yet'};

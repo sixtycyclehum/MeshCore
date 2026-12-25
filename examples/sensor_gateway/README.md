@@ -61,6 +61,51 @@ An entity can also be a pin on the board. It works with no Wi-Fi, broker or Home
 - **Share it with Home Assistant** adds it there by itself. Anyone on your broker can then switch it,
   without the mesh permissions or PIN.
 
+## Measuring a 12 V battery
+
+Add a pin, type **voltage** (GPIO 2, 4, 5, 6 or 7):
+
+```
+battery + --[1 A fuse]--[100k]--+-- GPIO
+                                +--[22k]--- GND
+                                +--[100nF]- GND
+battery - ------------------------- GND
+```
+
+- **Before connecting the pin**, check that the middle point reads under 3 V. With this divider it can measure up to about 16 V.
+- Enter what a multimeter reads on the battery and the gateway corrects itself.
+- Pick the **battery type** and replies say so: `Battery: 11.9 V, LOW`.
+
+| | Very low | Low | Charging |
+|---|---|---|---|
+| Lead-acid, AGM | under 11.6 V | under 12.1 V | 13.1 V and up |
+| LiFePO4 | under 12.0 V | under 12.8 V | 13.7 V and up |
+
+These are for a resting battery. A heavy load pulls the voltage down, so it can say LOW early.
+You can change all three limits.
+
+## Ping and path
+
+Tick **Answer ping and path** on a channel bot. It's separate for each channel, off to begin with, and works on Public too.
+
+- `ping` → `@[Ann] pong, 2 hops, SNR 7.5 dB`
+- `path` → `@[Ann] 2 hops: 3359 > 436D, SNR 7.5 dB` (the repeaters in order, starting at Ann's end)
+
+SNR is how well the gateway heard the last hop. **Min seconds between replies** on the bot limits these too.
+
+## Alerts
+
+The gateway can send a message by itself when a number goes above or below a limit: a battery, a freezer, a tank.
+**Edit** the entity and press **Add alert**. Up to 6 for each entity, 24 in total.
+
+- **Send to** a bot's channel, or a DM to someone under **People**. Never to Public.
+- **For at least** ignores short dips, like a pump starting.
+- **Repeat** as often as you set, until it's back to normal.
+- **Back to normal once past the limit by** stops a value hovering at the limit from sending over and over.
+- A lost connection is not an alert, and a restart doesn't send the same alert again.
+- For a DM, that person needs this node in their contacts, and should log in to it once. Then it tries up to 3
+  times and the command log shows whether their radio confirmed it.
+
 ## Combining entities
 
 For things wired in separate parts, like a garage door with its own open and close relays and a separate

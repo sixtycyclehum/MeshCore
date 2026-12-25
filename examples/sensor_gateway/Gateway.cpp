@@ -84,6 +84,7 @@ String Gateway::statusJson() {
   d["heap"] = ESP.getFreeHeap();
   d["heap_block"] = ESP.getMaxAllocHeap();
   d["default_password"] = defaultPassword();
+  d["on_public"] = botsOnPublic();
   JsonObject w = d["wifi"].to<JsonObject>();
   w["connected"] = net.up();
   w["ssid"] = gw_cfg.wifi_ssid;
@@ -171,7 +172,12 @@ bool Gateway::handleCommand(char* cmd, char* reply) {
     const char* a = strrchr(cmd, ' ');
     bool on = a && strcmp(a, " on") == 0, off = a && strcmp(a, " off") == 0;
     if (n < 1 || n > GW_BOTS || (!on && !off)) strcpy(reply, "Use: bot <1-8> on | off");
-    else strcpy(reply, botEnable(n - 1, on) ? "OK" : "Err - set that bot up on the web page first");
+    else {
+      Bot b;
+      bool ok = botEnable(n - 1, on);
+      strcpy(reply, !ok ? "Err - set that bot up on the web page first"
+                  : on && botGet(n - 1, b) && botIsPublic(b) ? "OK, but WARNING: it's on the Public channel. Please don't leave it there" : "OK");
+    }
     return true;
   }
   if (strcmp(cmd, "wifi") == 0 || strcmp(cmd, "wifi status") == 0) {

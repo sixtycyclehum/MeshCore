@@ -31,6 +31,7 @@ String botsJson();
 bool   botApply(const char* body, size_t len, String& err);
 void   botsForgetEntity(int ent);
 bool   botIsPublic(const Bot& b);                // by name or by key
+bool   botsOnPublic();                           // is any enabled bot there?
 bool   botEnable(int i, bool on);                // "bot 1 off" from the Command Line
 uint32_t botsVersion();                          // changes when channel keys need re-deriving
 

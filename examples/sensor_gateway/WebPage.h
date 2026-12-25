@@ -59,6 +59,7 @@ nav{display:flex;flex-wrap:wrap;gap:4px;margin:0 0 14px;border-bottom:1px solid 
 nav button{background:none;border:0;border-bottom:2px solid transparent;border-radius:0;color:var(--mute);padding:8px 12px}
 nav button.on{color:var(--ink);border-color:var(--acc);font-weight:600}
 .tab{display:none}.tab.on{display:block}
+.pubw{border:2px solid var(--bad);border-radius:8px;padding:12px 14px;margin:0 0 14px;background:color-mix(in srgb,var(--bad) 10%,var(--card))}.pubw b{display:block;color:var(--bad);font-size:18px;margin-bottom:4px}.st.pub{color:var(--bad);font-weight:700}
 .warn{border-color:#d39b2a}.warn b{color:#b07a10}
 .kw{font:13px ui-monospace,Menlo,Consolas,monospace;color:var(--mute)}
 .state{font-weight:600;white-space:nowrap}.old{color:var(--mute);font-weight:400}
@@ -72,6 +73,7 @@ button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visi
 code{font:12.5px ui-monospace,Menlo,Consolas,monospace}
 </style></head><body><main>
 <header><h1 id="node">Sensor gateway</h1><span id="wifi" class="pill">Wi-Fi</span><span id="hap" class="pill">Home Assistant</span><span id="mq" class="pill">MQTT</span><span id="clk" class="pill">Clock</span></header>
+<section class="pubw" id="pubwarn" hidden><b>A bot is running on the Public channel</b>Its replies go to everyone in range and use airtime the whole mesh shares. Please move it to a private or #hashtag channel. <a href="#bots" id="pubgo">Go to the bots</a></section>
 <section class="warn" id="pwwarn" hidden><b>Set a new admin password.</b> It's still "password", so commands from the mesh are refused. Change it under Settings, Mesh node.</section>
 <nav role="tablist"><button data-tab="ents">Entities</button><button data-tab="bots">Channel bots</button><button data-tab="people">People</button><button data-tab="log">Command log</button><button data-tab="cons">Console</button><button data-tab="settings">Settings</button></nav>
 
@@ -265,7 +267,7 @@ async function status(){
  const w=s.wifi,m=s.mqtt,h=s.ha;haOn=h.enabled;pill($('#hap'),h.enabled?(h.connected?'Home Assistant connected':'Home Assistant: '+h.status):'Home Assistant off',h.enabled?h.connected:null);pill($('#wifi'),w.connected?`Wi-Fi ${w.ssid} · ${w.ip} · ${w.rssi} dBm`:(w.ap?`Set-up hotspot ${w.ap}`:'Wi-Fi down'),w.connected);
  pill($('#clk'),s.time?s.local_time:'Clock not set',!!s.time);
  pill($('#mq'),!m.enabled?'MQTT off':m.connected?'MQTT connected':'MQTT: '+(MERR[m.error]||'connecting'),m.enabled?m.connected:null);
- $('#pwwarn').hidden=!s.default_password;
+ $('#pwwarn').hidden=!s.default_password;$('#pubwarn').hidden=!s.on_public;
  }catch(e){pill($('#wifi'),'Node not answering',false)}
  try{await loadEnts();if($('#t-log').classList.contains('on'))loadLog()}catch(e){}}
 
@@ -309,7 +311,7 @@ function battLimits(){const l=BLIM[ef.battery.value]||['','',''];ef.v_vlow.value
 // alerts: a card each
 let aid=0;
 function alCard(a,k){const d=document.createElement('div'),n=++aid,f=(l,h)=>`<div><label>${l}</label>${h}</div>`,volt=ef.type.value=='voltage';d.className='cmd';if(k!=null)d.dataset.n=k;
- const to=bots.map((b,i)=>b.enabled&&b.channel.toLowerCase()!='public'&&b.key_hex.toLowerCase()!='8b3387e9c5cdea6ac9e5edbaa115cd72'?`<option value="b${i}">Channel: ${esc(b.channel)}</option>`:'').join('')+people.map(p=>`<option value="p${p.i}">DM: ${esc(p.name)}</option>`).join('');
+ const to=bots.map((b,i)=>b.enabled&&!isPub(b.channel,b.key_hex)?`<option value="b${i}">Channel: ${esc(b.channel)}</option>`:'').join('')+people.map(p=>`<option value="p${p.i}">DM: ${esc(p.name)}</option>`).join('');
  d.innerHTML=`<div class="form">${f('When it goes','<select data-a="above"><option value="0">Below</option><option value="1">Above</option></select>')}
 ${f('Limit',`<input data-a="limit" type="number" step="any" value="${a.limit??''}" placeholder="${volt?'12.1':''}">`)}
 ${f('For at least (seconds)',`<input data-a="hold_s" type="number" min="0" max="3600" value="${a.hold_s??30}">`)}
@@ -436,12 +438,12 @@ async function preview(d){const j=await post('/api/preview',{tmpl:d.querySelecto
  d.querySelector('.pt').textContent=j.text||'(empty)';const n=d.querySelector('.prev .n');n.textContent=`${j.len}/${j.max}`;n.className='n'+(j.len>j.max?' over':'')}
 const mask=d=>[...d.querySelectorAll('[data-e]')].reduce((m,c)=>c.checked?m+2**c.dataset.e:m,0);
 const has=(m,i)=>Math.floor(m/2**i)%2==1;
-function botHtml(b,i){return `<details class="slot" data-b="${i}"><summary><span class="dot ${b.enabled?'connected':''}"></span><span class="sn">${i+1}. ${esc(b.channel||'(unused)')}</span><span class="sh">${b.enabled?ents.filter(e=>has(b.entities,e.i)).map(e=>esc(e.keyword)).join(', ')||'no entities chosen':''}</span><span class="st">${b.enabled?(b.can_control?'read + control':'read only'):'off'}</span></summary><div class="slotbody"><div class="form">
+function botHtml(b,i){return `<details class="slot" data-b="${i}"><summary><span class="dot ${b.enabled?'connected':''}"></span><span class="sn">${i+1}. ${esc(b.channel||'(unused)')}</span><span class="sh">${b.enabled?ents.filter(e=>has(b.entities,e.i)).map(e=>esc(e.keyword)).join(', ')||'no entities chosen':''}</span><span class="st${b.enabled&&isPub(b.channel,b.key_hex)?' pub':''}">${b.enabled&&isPub(b.channel,b.key_hex)?'ON PUBLIC':b.enabled?(b.can_control?'read + control':'read only'):'off'}</span></summary><div class="slotbody"><div class="pubw bpub" hidden><b>Please don't put a bot on Public</b>Every reply goes to everyone in range, and uses airtime the whole mesh shares. People there didn't ask for a bot, and many meshes don't want them. Make a private channel for your household, or a #hashtag channel for anyone who wants to join in.</div><div class="form">
  <div class="chk"><input type="checkbox" data-k="enabled" id="be${i}" ${b.enabled?'checked':''}><label for="be${i}" style="margin:0;color:var(--ink)">Enabled</label></div>
  <div class="chk"><input type="checkbox" data-k="can_control" id="bc${i}" ${b.can_control?'checked':''}><label for="bc${i}" style="margin:0;color:var(--ink)">Allow control from this channel</label></div>
  <div class="chk"><input type="checkbox" data-k="ping" id="bp${i}" ${b.ping?'checked':''}><label for="bp${i}" style="margin:0;color:var(--ink)">Answer ping and path</label></div>
- <div><label>Channel (#hashtag in lower case, Public, or a name)</label><input data-k="channel" maxlength="31" value="${esc(b.channel)}"></div>
- <div><label>Private key (32 hex, blank for #/Public)</label><input data-k="key_hex" maxlength="32" value="${esc(b.key_hex)}" autocomplete="off" spellcheck="false"></div>
+ <div><label>Channel (a name, or a #hashtag in lower case)</label><input data-k="channel" maxlength="31" value="${esc(b.channel)}"></div>
+ <div><label>Private key (32 hex, blank for a #hashtag)</label><input data-k="key_hex" maxlength="32" value="${esc(b.key_hex)}" autocomplete="off" spellcheck="false"></div>
  <div><label>Reply region</label><select data-k="scope_mode"><option value="0">Same as request</option><option value="1">Node default</option><option value="2">This region:</option><option value="3">No region</option></select></div>
  <div class="breg"><label>Region name</label><input data-k="region" maxlength="31" value="${esc(b.region)}" placeholder="us-mi"></div>
  <div class="chk"><input type="checkbox" data-k="region_only" id="bro${i}" ${b.region_only?'checked':''}><label for="bro${i}" style="margin:0;color:var(--ink)">Only answer region-scoped requests</label></div>
@@ -453,7 +455,9 @@ function botHtml(b,i){return `<details class="slot" data-b="${i}"><summary><span
  <div class="tpl"><label>What it replies (click a button to insert a value)</label><textarea data-k="tmpl" placeholder="Shop {shoplights}, door {door}">${esc(b.tmpl)}</textarea><div class="toks"></div><div class="prev"><span class="n"></span><span class="pt">…</span></div></div></fieldset>
  <div style="margin-top:14px"><label for="bn${i}">Notes (only shown on this page)</label><input data-k="note" id="bn${i}" maxlength="79" value="${esc(b.note||'')}" placeholder="Who has this channel's key"></div><div class="bar"><button type="button" class="bsave">Save bot</button><span class="bmsg" id="bm${i}"></span></div></div></details>`}
 // the messages this bot will answer, from what's ticked right now
-function says(q,on){const L=[],ctl=q('can_control').checked,pub=q('channel').value.trim().toLowerCase()=='public'&&!q('key_hex').value;
+const isPub=(ch,key)=>key.trim()?key.trim().toLowerCase()=='8b3387e9c5cdea6ac9e5edbaa115cd72':ch.trim().toLowerCase()=='public';
+$('#pubgo').onclick=e=>{e.preventDefault();tab('bots')};
+function says(q,on){const L=[],ctl=q('can_control').checked,pub=isPub(q('channel').value,q('key_hex').value);
  on.forEach(e=>{const rd=e.read==0&&e.has_state,wr=ctl&&!pub&&e.writable&&e.write==0;
   if(rd)L.push([[e.keyword],`${e.name}: tells you the state`]);
   if(wr){const w=(e.words||[]).map(x=>e.keyword+'.'+x);if(e.type=='number')w.push(e.keyword+'.'+e.min);
@@ -465,7 +469,8 @@ function says(q,on){const L=[],ctl=q('can_control').checked,pub=q('channel').val
 function wireBot(d){const i=+d.dataset.b,q=k=>d.querySelector(`[data-k=${k}]`),ta=q('tmpl');q('scope_mode').value=bots[i].scope_mode;
  const later=()=>{clearTimeout(pv.get(i));pv.set(i,setTimeout(()=>preview(d),400))};
  const dirty=()=>{d.dataset.dirty=1;const t=d.querySelector('.st');t.textContent='not saved yet';t.classList.add('unsaved');const m=d.querySelector('#bm'+i);m.className='unsaved';m.textContent='Not saved yet'};
- const upd=()=>{d.querySelector('.breg').style.display=q('scope_mode').value=='2'?'':'none';const on=ents.filter(e=>has(mask(d),e.i)),w=[];
+ const pub=()=>isPub(q('channel').value,q('key_hex').value);
+ const upd=()=>{d.querySelector('.bpub').hidden=!pub();d.querySelector('.breg').style.display=q('scope_mode').value=='2'?'':'none';const on=ents.filter(e=>has(mask(d),e.i)),w=[];
   const nr=on.filter(e=>e.read>0).map(e=>e.name);if(nr.length)w.push(`Not readable here ("Who can read it" isn't Anyone): ${nr.join(', ')}.`);
   if(!q('can_control').checked&&on.some(e=>e.writable))w.push('People can only read here. To let them switch things, tick "Allow control from this channel".');
   if(q('can_control').checked){const nw=on.filter(e=>e.writable&&e.write>0).map(e=>e.name);if(nw.length)w.push(`Not controllable here ("Who can control it" isn't Anyone): ${nw.join(', ')}.`);
@@ -478,7 +483,8 @@ function wireBot(d){const i=+d.dataset.b,q=k=>d.querySelector(`[data-k=${k}]`),t
   d.querySelectorAll('[data-tok]').forEach(b=>b.onclick=()=>{const t='{'+b.dataset.tok+'}',p=ta.selectionStart;ta.setRangeText(t,p,ta.selectionEnd,'end');ta.focus();dirty();upd()})}later()};
  d.addEventListener('change',()=>{dirty();upd()});d.addEventListener('input',e=>{const c=q('channel');if(e.target==c&&c.value[0]=='#'&&/[A-Z]/.test(c.value)){const p=c.selectionStart;c.value=c.value.toLowerCase();c.setSelectionRange(p,p)}dirty();upd()});d.addEventListener('toggle',()=>{if(d.open)upd()});
  d.querySelector('.bsave').onclick=async()=>{const o={i};d.querySelectorAll('[data-k]').forEach(el=>{const k=el.dataset.k;o[k]=el.type=='checkbox'?el.checked:(el.type=='number'||k=='scope_mode')?Number(el.value):k=='tmpl'?el.value:el.value.trim()});o.entities=mask(d);
-  const id='#bm'+i;say(id,null,'Saving…');const r=await post('/api/bot',o);if(!r.ok){say(id,false,r.error||'Save failed');return}bots=(await get('/api/bots')).bots;const n=drawBot(i);n.open=true;say(id,true,'Saved.')}}
+  const id='#bm'+i;if(o.enabled&&pub()){if(!confirm('This bot would answer on the PUBLIC channel.\n\nEveryone in range gets every reply, and it uses airtime the whole mesh shares. This is strongly discouraged. Use a private or #hashtag channel instead.\n\nPut it on Public anyway?')){say(id,false,'Not saved. Pick a private or #hashtag channel.');return}o.public_ok=true}
+  say(id,null,'Saving…');const r=await post('/api/bot',o);if(!r.ok){say(id,false,r.error||'Save failed');return}bots=(await get('/api/bots')).bots;const n=drawBot(i);n.open=true;say(id,true,'Saved.')}}
 // redraw one bot, so saving it doesn't lose edits in another
 function drawBot(i){const t=document.createElement('template');t.innerHTML=botHtml(bots[i],i);const n=t.content.firstElementChild,o=$(`details[data-b="${i}"]`);o?o.replaceWith(n):$('#bots').appendChild(n);wireBot(n);return n}
 async function loadBots(){if($('details[data-dirty]'))return;const open=$$('details[data-b][open]').map(d=>+d.dataset.b);bots=(await get('/api/bots')).bots;await loadEnts();bots.forEach((b,i)=>{if(open.includes(i))drawBot(i).open=true;else drawBot(i)})}

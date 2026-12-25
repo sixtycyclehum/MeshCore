@@ -37,7 +37,7 @@ Or build it: `pio run -e Heltec_v3_sensor_gateway -t erase -t upload`
 | `shoplights.on`, `thermostat.68` | control |
 | `door.unlock 4821` | with a PIN, if the entity has one |
 | `yes 42` | answers a confirm step, within 60 s |
-| `list`, `list 2` | what you can use here (`!list` on Public) |
+| `list`, `list 2` | what you can use here |
 
 They work on bot channels and in an admin's Command Line. DMs work too, but only from software that can
 message a sensor node. The official MeshCore app can't at the moment. The reply comes from the device's
@@ -84,9 +84,15 @@ battery - ------------------------- GND
 These are for a resting battery. A heavy load pulls the voltage down, so it can say LOW early.
 You can change all three limits.
 
+## Please keep bots off Public
+
+**Don't put a bot on the Public channel.** Every reply goes to everyone in range and uses airtime the whole mesh
+shares. Use a private channel, or a #hashtag channel people can choose to join. The firmware still allows it for
+those who have a good reason and their mesh's agreement, but warns you every time. Control and alerts never work there.
+
 ## Ping and path
 
-Tick **Answer ping and path** on a channel bot. It's separate for each channel, off to begin with, and works on Public too.
+Tick **Answer ping and path** on a channel bot. It's separate for each channel, and off to begin with.
 
 - `ping` → `@[Ann] pong, 2 hops, SNR 7.5 dB`
 - `path` → `@[Ann] 2 hops: 3359 > 436D, SNR 7.5 dB` (the repeaters in order, starting at Ann's end)

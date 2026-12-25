@@ -102,6 +102,12 @@ bool botIsPublic(const Bot& b) {     // 8b33... is the Public key: pasting it un
   return b.key_hex[0] ? strcasecmp(b.key_hex, "8b3387e9c5cdea6ac9e5edbaa115cd72") == 0 : strcasecmp(b.channel, "public") == 0;
 }
 
+bool botsOnPublic() {
+  GwLock l;
+  for (const Bot& b : bots) if (b.enabled && botIsPublic(b)) return true;
+  return false;
+}
+
 bool botApply(const char* body, size_t len, String& err) {
   JsonDocument d;
   if (deserializeJson(d, body, len)) { err = "bad JSON"; return false; }
@@ -133,7 +139,8 @@ bool botApply(const char* body, size_t len, String& err) {
   if (b.enabled) {
     bool is_public = strcasecmp(b.channel, "public") == 0;
     if (!b.channel[0]) { err = "The bot needs a channel"; return false; }
-    if (!b.key_hex[0] && b.channel[0] != '#' && !is_public) { err = "Channel must be a #hashtag, Public, or have a key"; return false; }
+    if (!b.key_hex[0] && b.channel[0] != '#' && !is_public) { err = "Use a #hashtag, or paste the channel's private key"; return false; }
+    if (botIsPublic(b) && !(d["public_ok"] | false)) { err = "This is the Public channel. Please use a private or #hashtag channel instead"; return false; }
     if (b.can_control && botIsPublic(b)) {
       err = "Control can't be turned on for the Public channel: everyone has its key"; return false;
     }

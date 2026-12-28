@@ -8,7 +8,7 @@ talks to your own Home Assistant, on your own network.
 
 `shoplights.on` → `Shop lights: ON`
 
-**[User guide (PDF)](https://github.com/sixtycyclehum/MeshCore/releases/download/sensor-gateway-v0.2.0/Sensor_Gateway_User_Guide_v0.2.0.pdf)**: set-up step by step, with pictures. This page is the short version.
+**[User guide (PDF)](https://github.com/sixtycyclehum/MeshCore/releases/download/sensor-gateway-v0.5.1/Sensor_Gateway_User_Guide_v0.5.1.pdf)**: set-up step by step, with pictures. This page is the short version.
 
 ## Install
 

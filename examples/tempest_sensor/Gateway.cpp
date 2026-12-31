@@ -245,7 +245,7 @@ void Gateway::addTelemetry(uint8_t perms, CayenneLPP& lpp) {
   lock();
   bool allowed = (perms & TELEM_PERM_ENVIRONMENT) || _cfg.guest_access;
   TempestData t = _tempest;
-  bool t_ok = _cfg.tempest_enabled && t.valid && fresh(t.last_obs_millis);
+  bool t_ok = wxEnabled() && t.valid && fresh(t.last_obs_millis);
   uint8_t T = _cfg.tempest_channel;
   MqttMap maps[GW_MAX_MQTT_MAPS];
   MqttValue vals[GW_MAX_MQTT_MAPS];
@@ -269,9 +269,11 @@ void Gateway::addTelemetry(uint8_t perms, CayenneLPP& lpp) {
     lpp.addAnalogInput(T + 3, rainToUnits(t.rain_today_mm));                             // rain today
     lpp.addAnalogInput(T + 4, t.uv);                                                     // sun: UV + lux
     lpp.addGenericSensor(T + 4, t.lux);
-    lpp.addGenericSensor(T + 5, t.strikes_last_hour);                                    // lightning
-    if (t.strikes_last_hour > 0) lpp.addAnalogInput(T + 5, t.last_strike_km);
-    lpp.addVoltage(T + 6, t.battery_v);                                                  // Tempest battery
+    if (t.has_lightning) {                                                               // lightning
+      lpp.addGenericSensor(T + 5, t.strikes_last_hour);
+      if (t.strikes_last_hour > 0) lpp.addAnalogInput(T + 5, t.last_strike_km);
+    }
+    if (t.battery_v > 0) lpp.addVoltage(T + 6, t.battery_v);                             // sensor battery
   }
 
   if (mqtt_on) {
@@ -286,7 +288,7 @@ void Gateway::addTelemetry(uint8_t perms, CayenneLPP& lpp) {
 bool Gateway::getTempest(TempestData& out) {
   lock();
   out = _tempest;
-  bool ok = _cfg.tempest_enabled && _tempest.valid && fresh(_tempest.last_obs_millis);
+  bool ok = wxEnabled() && _tempest.valid && fresh(_tempest.last_obs_millis);
   unlock();
   return ok;
 }
@@ -305,6 +307,7 @@ void Gateway::setDefaults() {
   copyStr(_cfg.tz, sizeof(_cfg.tz), "EST5EDT,M3.2.0,M11.1.0");
   copyStr(_cfg.location, sizeof(_cfg.location), "mytown");   // placeholder: starts every reply until changed
   _cfg.tempest_enabled = 1;
+  _cfg.station_enabled = 1;   // harmless when unused: only requests carrying weather fields count
   _cfg.tempest_channel = 10;
   _cfg.wind_units = WIND_MPH;
   _cfg.rain_units = RAIN_IN;
@@ -435,6 +438,7 @@ String Gateway::configJson() {
   d["wifi_pass_set"] = _cfg.wifi_pass[0] != 0;
   d["tz"] = _cfg.tz;
   d["tempest_enabled"] = (bool)_cfg.tempest_enabled;
+  d["station_enabled"] = (bool)_cfg.station_enabled;
   d["tempest_channel"] = _cfg.tempest_channel;
   d["wind_units"] = _cfg.wind_units;
   d["rain_units"] = _cfg.rain_units;
@@ -516,6 +520,7 @@ bool Gateway::applyConfigJson(const char* body, size_t len, String& err) {
   if (d["wifi_pass_clear"] | false) c.wifi_pass[0] = 0;
   if (d["tz"].is<const char*>()) copyStr(c.tz, sizeof(c.tz), d["tz"]);
   if (!d["tempest_enabled"].isNull()) c.tempest_enabled = d["tempest_enabled"].as<bool>();
+  if (!d["station_enabled"].isNull()) c.station_enabled = d["station_enabled"].as<bool>();
   if (!d["tempest_channel"].isNull()) {
     int ch = d["tempest_channel"].as<int>();
     if (ch < 2 || ch > 248) { err = "Tempest channel must be 2-248 (it uses 7 channels)"; return false; }
@@ -617,7 +622,7 @@ bool Gateway::applyConfigJson(const char* body, size_t len, String& err) {
       m.type = t < 0 ? MAP_ANALOG : t;
       int ch = o["channel"] | (20 + i);
       if (m.enabled && (ch < 2 || ch > 255)) { err = "MQTT channel must be 2-255"; return false; }
-      if (m.enabled && c.tempest_enabled && ch >= c.tempest_channel && ch <= c.tempest_channel + 6) {
+      if (m.enabled && (c.tempest_enabled || c.station_enabled) && ch >= c.tempest_channel && ch <= c.tempest_channel + 6) {
         err = "MQTT channel " + String(ch) + " overlaps the Tempest channels"; return false;
       }
       if (m.enabled && m.topic[0] == 0) { err = "MQTT row " + String(i + 1) + " needs a topic"; return false; }
@@ -744,27 +749,15 @@ void Gateway::handleTempestPacket(const char* buf, size_t len) {
     rtc_rain_mm = t.rain_today_mm; rtc_rain_day = t.rain_day; rtc_rain_magic = RAIN_MAGIC;
 
     // lightning: per-minute bins over the last hour
-    uint32_t minute = epoch / 60;
-    int bin = minute % 60;
-    if (_strike_bin_minute[bin] != minute) { _strike_bin_minute[bin] = minute; _strike_bins[bin] = 0; }
     float cnt = 0;
-    if (getObs(obs, 15, cnt) && cnt > 0) {
-      _strike_bins[bin] += (uint16_t)cnt;
-      if (getObs(obs, 14, v) && v > 0) { t.last_strike_km = v; t.last_strike_epoch = epoch; }
-    }
-    uint32_t total = 0;
-    for (int i = 0; i < 60; i++) if (_strike_bin_minute[i] + 60 > minute) total += _strike_bins[i];
-    t.strikes_last_hour = total > 65535 ? 65535 : total;
+    getObs(obs, 15, cnt);
+    if (cnt > 0 && getObs(obs, 14, v) && v > 0) { t.last_strike_km = v; t.last_strike_epoch = epoch; }
+    binStrikes(epoch, cnt > 0 ? (uint16_t)cnt : 0);
 
-    // pressure history (every 10 min, by the Tempest's own clock)
-    {
-      uint8_t last = (rtc_p_head + P_SLOTS - 1) % P_SLOTS;
-      if (t.station_pressure_mb > 0 && (rtc_p_epoch[last] == 0 || epoch >= rtc_p_epoch[last] + P_INTERVAL_S || epoch < rtc_p_epoch[last])) {
-        rtc_p_epoch[rtc_p_head] = epoch;
-        rtc_p_hpa[rtc_p_head] = seaLevelPressure(t.station_pressure_mb, t.temp_c);
-        rtc_p_head = (rtc_p_head + 1) % P_SLOTS;
-      }
-    }
+    recordPressure(epoch);   // every 10 min, by the Tempest's own clock
+    t.source = WX_SRC_TEMPEST;
+    t.has_lightning = true;
+    t.batt_low = -1;
     t.valid = true;
     t.last_obs_millis = millis();
     unlock();
@@ -794,6 +787,129 @@ void Gateway::handleTempestPacket(const char* buf, size_t len) {
     _tempest.rssi_hub = d["rssi"] | 0;
     unlock();
   }
+}
+
+// caller holds the lock
+void Gateway::binStrikes(uint32_t epoch, uint16_t count) {
+  uint32_t minute = epoch / 60;
+  int bin = minute % 60;
+  if (_strike_bin_minute[bin] != minute) { _strike_bin_minute[bin] = minute; _strike_bins[bin] = 0; }
+  _strike_bins[bin] += count;
+  uint32_t total = 0;
+  for (int i = 0; i < 60; i++) if (_strike_bin_minute[i] + 60 > minute) total += _strike_bins[i];
+  _tempest.strikes_last_hour = total > 65535 ? 65535 : total;
+}
+
+// caller holds the lock
+void Gateway::recordPressure(uint32_t epoch) {
+  const TempestData& t = _tempest;
+  uint8_t last = (rtc_p_head + P_SLOTS - 1) % P_SLOTS;
+  if (t.station_pressure_mb > 0 && epoch > 0 &&
+      (rtc_p_epoch[last] == 0 || epoch >= rtc_p_epoch[last] + P_INTERVAL_S || epoch < rtc_p_epoch[last])) {
+    rtc_p_epoch[rtc_p_head] = epoch;
+    rtc_p_hpa[rtc_p_head] = seaLevelPressure(t.station_pressure_mb, t.temp_c);
+    rtc_p_head = (rtc_p_head + 1) % P_SLOTS;
+  }
+}
+
+/* ------------------------------------------------------------------ station uploads */
+
+// "2026-12-31 22:15:03" (UTC) -> epoch; 0 if it doesn't parse
+static uint32_t parseDateUtc(const char* s) {
+  int Y, M, D, h, m, sec;
+  if (!s || sscanf(s, "%d-%d-%d%*[ +T]%d:%d:%d", &Y, &M, &D, &h, &m, &sec) != 6 || Y < 2020) return 0;
+  // days since 1970-01-01 (Howard Hinnant's days_from_civil)
+  Y -= M <= 2;
+  int era = Y / 400, yoe = Y - era * 400;
+  int doy = (153 * (M + (M > 2 ? -3 : 9)) + 2) / 5 + D - 1;
+  int doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+  long days = (long)era * 146097 + doe - 719468;
+  return (uint32_t)(days * 86400L + h * 3600L + m * 60L + sec);
+}
+
+// Ecowitt, Ambient and Weather Underground all send US units under mostly the same field names:
+// tempf, humidity, winddir, windspeedmph, windgustmph, dailyrainin, solarradiation, uv, barom*in.
+bool Gateway::handleStationUpload(StationField get, void* ctx, const char* from_ip) {
+  if (!_cfg.station_enabled) return false;
+  auto num = [&](const char* name, float& v) -> bool {
+    const char* s = get(ctx, name);
+    if (!s || !*s) return false;
+    char* end; v = strtof(s, &end);
+    return end != s && v > -9990;              // WU uses -9999 for "no value"
+  };
+  float tf, v;
+  if (!num("tempf", tf)) return false;         // every protocol sends this; without it, not ours
+
+  const char* passkey = get(ctx, "PASSKEY");
+  const char* stype = get(ctx, "stationtype");
+  const char* model = get(ctx, "model");
+  const char* kind = "Weather Underground";
+  if (passkey) kind = (stype && !strncasecmp(stype, "AMBWeather", 10)) ? "Ambient" : "Ecowitt";
+
+  // time: ours if NTP has set it, else the console's own UTC timestamp
+  uint32_t epoch = (uint32_t)time(nullptr);
+  if (epoch < 1700000000UL) epoch = parseDateUtc(get(ctx, "dateutc"));
+
+  lock();
+  TempestData& t = _tempest;
+  _st_uploads++;
+  copyStr(_st_last_from, sizeof(_st_last_from), from_ip);
+  snprintf(_st_last_kind, sizeof(_st_last_kind), "%s %s", kind, model ? model : stype ? stype : "");
+  snprintf(t.serial, sizeof(t.serial), "%s", model ? model : stype ? stype : kind);
+  t.obs_epoch = epoch;
+  t.temp_c = (tf - 32.0f) * 5.0f / 9.0f;
+  if (num("humidity", v)) t.humidity = v;
+  if (num("winddir", v)) t.wind_dir_deg = v;
+  if (num("windspeedmph", v)) { t.wind_avg_ms = v * 0.44704f; t.wind_lull_ms = t.wind_avg_ms; }
+  if (num("windgustmph", v)) t.wind_gust_ms = v * 0.44704f;
+  t.rapid_wind_ms = t.wind_avg_ms;             // no 3-second wind from a console
+  t.rapid_wind_dir = t.wind_dir_deg;
+  if (num("solarradiation", v)) { t.solar_wm2 = v; t.lux = v * 126.7f; }   // consoles give W/m², lux is estimated
+  if (num("uv", v) || num("UV", v)) t.uv = v;
+
+  // pressure: absolute (station) if sent; otherwise back the console's sea-level value out
+  if (num("baromabsin", v)) t.station_pressure_mb = v * 33.8639f;
+  else if (num("baromrelin", v) || num("baromin", v)) {
+    float ratio = seaLevelPressure(1000.0f, t.temp_c) / 1000.0f;
+    t.station_pressure_mb = v * 33.8639f / ratio;
+  }
+
+  // rain: the console keeps the day's total itself
+  if (num("dailyrainin", v) || num("drain_piezo", v)) {
+    t.rain_today_mm = v * 25.4f;
+    t.rain_day = epoch ? dayKey(epoch) : t.rain_day;
+    rtc_rain_mm = t.rain_today_mm; rtc_rain_day = t.rain_day; rtc_rain_magic = RAIN_MAGIC;
+    _rain_dirty = true;
+  }
+
+  // lightning sensor (Ecowitt WH57 / Ambient WH31L): a daily counter, distance in km, time of last strike
+  float cnt;
+  if (num("lightning_num", cnt) || num("lightning_day", cnt)) {
+    t.has_lightning = true;
+    int32_t c = (int32_t)cnt;
+    uint16_t add = 0;
+    if (_st_light_prev >= 0) add = c >= _st_light_prev ? c - _st_light_prev : c;   // counter resets at midnight
+    _st_light_prev = c;
+    if (num("lightning", v) || num("lightning_distance", v)) t.last_strike_km = v;
+    if (num("lightning_time", v)) t.last_strike_epoch = v > 1e11f ? (uint32_t)(v / 1000) : (uint32_t)v;
+    if (epoch) binStrikes(epoch, add);
+  } else {
+    t.has_lightning = false;
+  }
+
+  // battery: Ambient "battout" 1 = OK; Ecowitt "wh65batt" 0 = OK; some arrays report volts
+  t.battery_v = 0;
+  t.batt_low = -1;
+  if (num("battout", v)) t.batt_low = v < 0.5f;
+  else if (num("wh65batt", v)) t.batt_low = v > 0.5f;
+  if (num("wh90batt", v) || num("wh80batt", v)) t.battery_v = v;
+
+  recordPressure(epoch);
+  t.source = WX_SRC_STATION;
+  t.valid = true;
+  t.last_obs_millis = millis();
+  unlock();
+  return true;
 }
 
 /* ------------------------------------------------------------------ MQTT */
@@ -923,6 +1039,11 @@ String Gateway::statusJson() {
   tj["udp_packets"] = _udp_packets;
   tj["udp_last_from"] = _udp_last_from;
   tj["udp_last_type"] = _udp_last_type;
+  tj["station_enabled"] = (bool)_cfg.station_enabled;
+  tj["station_uploads"] = _st_uploads;
+  tj["station_from"] = _st_last_from;
+  tj["station_kind"] = _st_last_kind;
+  tj["source"] = t.source == WX_SRC_STATION ? "station" : t.source == WX_SRC_TEMPEST ? "tempest" : "";
   if (t.valid) {
     tj["serial"] = t.serial;
     tj["age_s"] = (millis() - t.last_obs_millis) / 1000;
@@ -942,6 +1063,8 @@ String Gateway::statusJson() {
     tj["lux"] = t.lux;
     tj["solar_wm2"] = t.solar_wm2;
     tj["battery_v"] = t.battery_v;
+    tj["batt_low"] = t.batt_low;
+    tj["has_lightning"] = t.has_lightning;
     tj["strikes_hour"] = t.strikes_last_hour;
     tj["last_strike_km"] = t.last_strike_km;
     tj["last_strike_epoch"] = t.last_strike_epoch;
@@ -1067,12 +1190,17 @@ bool Gateway::renderTemplate(const char* tmpl, char* out, size_t sz) {
     else if (!strcmp(tok, "lux")) { snprintf(v, sizeof(v), "%.0f lux", t.lux); put(v); }
     else if (!strcmp(tok, "solar")) { snprintf(v, sizeof(v), "%.0f W/m2", t.solar_wm2); put(v); }
     else if (!strcmp(tok, "lightning")) {
-      if (t.strikes_last_hour == 0) snprintf(v, sizeof(v), "No lightning");
+      if (!t.has_lightning) v[0] = 0;          // no sensor: say nothing (the tidy-up drops the stray ".")
+      else if (t.strikes_last_hour == 0) snprintf(v, sizeof(v), "No lightning");
       else snprintf(v, sizeof(v), "Lightning %u/hr, %.0f km", t.strikes_last_hour, t.last_strike_km);
       put(v);
     }
     else if (!strcmp(tok, "strikes")) { snprintf(v, sizeof(v), "%u", t.strikes_last_hour); put(v); }
-    else if (!strcmp(tok, "batt")) { snprintf(v, sizeof(v), "%.2f V", t.battery_v); put(v); }
+    else if (!strcmp(tok, "batt")) {
+      if (t.battery_v > 0) snprintf(v, sizeof(v), "%.2f V", t.battery_v);
+      else snprintf(v, sizeof(v), "%s", t.batt_low < 0 ? "" : t.batt_low ? "Low" : "OK");
+      put(v);
+    }
     else if (!strcmp(tok, "age")) {
       uint32_t a = (millis() - t.last_obs_millis) / 1000;
       if (a < 90) snprintf(v, sizeof(v), "%us ago", (unsigned)a); else snprintf(v, sizeof(v), "%um ago", (unsigned)(a / 60));
@@ -1100,6 +1228,21 @@ bool Gateway::renderTemplate(const char* tmpl, char* out, size_t sz) {
     }
     else { put("{"); put(tok); put("}"); }
   }
+  // Tidy up after tokens that had nothing to say (e.g. {lightning} with no sensor):
+  // "UV 2. ." -> "UV 2.", "a ,b" -> "a,b", double spaces -> one, no trailing space.
+  size_t w = 0;
+  for (size_t r = 0; out[r]; r++) {
+    char c = out[r];
+    if (c == ' ' && (w == 0 || out[w - 1] == ' ')) continue;                       // leading / double space
+    if ((c == '.' || c == ',') && w > 0 && out[w - 1] == ' ') w--;               // space before punctuation
+    if ((c == '.' || c == ',') && w > 0 && (out[w - 1] == '.' || out[w - 1] == ',')) {   // ". ." / ", ." -> "."
+      if (c == '.') out[w - 1] = '.';
+      continue;
+    }
+    out[w++] = c;
+  }
+  while (w > 0 && out[w - 1] == ' ') w--;
+  out[w] = 0;
   return true;
 }
 
@@ -1182,11 +1325,13 @@ int Gateway::weatherPages(OledPage* pg, int max) {
   snprintf(sub, sizeof(sub), "%.0f W/m2  %.0fk lux", t.solar_wm2, t.lux / 1000.0f);
   add("UV INDEX", big, sub);
 
-  // lightning
-  snprintf(big, sizeof(big), "%u", t.strikes_last_hour);
-  if (t.strikes_last_hour) snprintf(sub, sizeof(sub), "/hr, last %.0f km", t.last_strike_km);
-  else                     snprintf(sub, sizeof(sub), "strikes last hour");
-  add("LIGHTNING", big, sub);
+  // lightning (only with a sensor)
+  if (t.has_lightning) {
+    snprintf(big, sizeof(big), "%u", t.strikes_last_hour);
+    if (t.strikes_last_hour) snprintf(sub, sizeof(sub), "/hr, last %.0f km", t.last_strike_km);
+    else                     snprintf(sub, sizeof(sub), "strikes last hour");
+    add("LIGHTNING", big, sub);
+  }
 
   return n;
 }
@@ -1601,13 +1746,13 @@ void Gateway::displayLines(char* wifi, char* ip, char* wx, size_t sz) {
     snprintf(ip, sz, "%s", _cfg.wifi_ssid);
   }
   TempestData t;
-  if (!_cfg.tempest_enabled) {
-    snprintf(wx, sz, "Tempest off");
+  if (!wxEnabled()) {
+    snprintf(wx, sz, "Weather off");
   } else if (getTempest(t)) {
     snprintf(wx, sz, "%.1fF %.0f%% %.0fG%.0f%s", t.temp_c * 9.0f / 5.0f + 32.0f, t.humidity,
              windToUnits(t.wind_avg_ms), windToUnits(t.wind_gust_ms), windUnitName());
   } else {
-    snprintf(wx, sz, "Tempest: waiting");
+    snprintf(wx, sz, "Weather: waiting");
   }
 }
 
@@ -1621,6 +1766,41 @@ static void collectBody(AsyncWebServerRequest* req, uint8_t* data, size_t len, s
     ((char*)req->_tempObject)[total] = 0;
   }
   if (req->_tempObject) memcpy((char*)req->_tempObject + index, data, len);
+}
+
+// ---- weather console uploads ("Customized server": Ecowitt, Ambient, Weather Underground)
+// Fields come from the query string (GET) or a form body (POST). Some consoles glue the fields onto
+// a path with no "?" ("/data/report&PASSKEY=..."); those are found in the raw URL instead.
+struct UploadCtx { AsyncWebServerRequest* req; String raw; String tmp; };
+
+static const char* uploadField(void* p, const char* name) {
+  UploadCtx* c = (UploadCtx*)p;
+  if (c->req->hasParam(name, true)) return c->req->getParam(name, true)->value().c_str();
+  if (c->req->hasParam(name)) return c->req->getParam(name)->value().c_str();
+  // fallback: scan the raw URL for "name=value"
+  int n = strlen(name), at = 0;
+  while ((at = c->raw.indexOf(name, at)) >= 0) {
+    char before = at ? c->raw[at - 1] : '&';
+    if ((before == '&' || before == '?' || before == '/') && c->raw.length() > (unsigned)(at + n) && c->raw[at + n] == '=') {
+      int end = c->raw.indexOf('&', at + n + 1);
+      c->tmp = c->raw.substring(at + n + 1, end < 0 ? c->raw.length() : end);
+      c->tmp.replace("+", " ");
+      c->tmp.replace("%20", " ");
+      c->tmp.replace("%3A", ":");
+      return c->tmp.c_str();
+    }
+    at += n;
+  }
+  return NULL;
+}
+
+// true if this request was a weather upload (and has been answered)
+static bool stationUpload(AsyncWebServerRequest* req) {
+  if (!gateway.stationEnabled()) return false;
+  UploadCtx ctx{ req, req->url(), String() };
+  if (!gateway.handleStationUpload(uploadField, &ctx, req->client()->remoteIP().toString().c_str())) return false;
+  req->send(200, "text/plain", "OK");
+  return true;
 }
 
 static bool checkAuth(AsyncWebServerRequest* req) {
@@ -1651,7 +1831,13 @@ void Gateway::startWeb() {
     },
     nullptr, collectBody);
 
+  // weather consoles: point their "Customized" server here (any path works; this is the usual one)
+  web->on("/data/report", HTTP_ANY, [](AsyncWebServerRequest* req) {
+    if (!stationUpload(req)) req->send(400, "text/plain", "No weather data (or station uploads are off)");
+  });
+
   web->on("/", HTTP_GET, [](AsyncWebServerRequest* req) {
+    if (stationUpload(req)) return;   // a console with a blank path sends to "/?tempf=..."
     // brand-new unit on its hotspot: start with the friendly set-up page ("/?full" skips it)
     if (!gateway.wifiConfigured() && !req->hasParam("full")) { req->redirect("/setup"); return; }
     if (!checkAuth(req)) return;
@@ -1800,6 +1986,7 @@ void Gateway::startWeb() {
   AsyncElegantOTA.begin(web, "admin", adminPassword());
 
   web->onNotFound([](AsyncWebServerRequest* req) {
+    if (stationUpload(req)) return;   // any other path a console was given
     // captive portal: phones probe some outside address; on the hotspot, send them to the set-up page
     if (WiFi.getMode() & WIFI_MODE_AP) {
       String host = req->host();

@@ -1,7 +1,7 @@
 # Tempest Weather Gateway
 
-MeshCore sensor firmware for the Heltec V3. Joins your Wi-Fi, listens to a WeatherFlow Tempest,
-and shares the weather over the mesh.
+MeshCore sensor firmware for the Heltec V3. Joins your Wi-Fi, listens to a WeatherFlow Tempest
+(or an Ecowitt / Ambient console), and shares the weather over the mesh.
 
 ## Install
 
@@ -29,6 +29,22 @@ Build it yourself: `pio run -e Heltec_v3_tempest_gateway -t upload`
 The Tempest hub must be on the same network (UDP 50222). The page shows packets heard.
 If the gateway loses Wi-Fi for 30 s, the hotspot and QR code come back so you can fix it.
 Every setting has a **?** tip; anything not listed above can stay as is.
+
+## Ecowitt and Ambient stations
+
+Consoles that can upload to a "Customized" server send their readings straight to the gateway.
+In the console's settings (Ecowitt web page / app, or Ambient's awnet app):
+
+| Setting | Value |
+|---|---|
+| Server | the gateway's IP (give it a fixed DHCP lease) |
+| Port | 80 |
+| Path | `/data/report?` |
+| Protocol | Ecowitt, Ambient, or Wunderground |
+
+**Accept station uploads** is on by default (Web page → Weather station). Rain today comes from
+the console, pressure from its indoor sensor, and lightning only if a lightning sensor is paired.
+Use either a Tempest or a console, not both.
 
 ## Telemetry
 

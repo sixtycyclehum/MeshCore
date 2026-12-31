@@ -308,15 +308,15 @@ void UITask::renderWeather() {
   _display->setColor(UIColor::primary_txt);
 
   if (n == 0) {   // say what we're actually waiting for
-    bool wifi = gateway.wifiConnected(), tempest = gateway.config().tempest_enabled;
+    bool wifi = gateway.wifiConnected(), tempest = gateway.wxEnabled();
     char sub[32];
     if (!wifi) snprintf(sub, sizeof(sub), "%.21s", gateway.wifiSsid());
     _display->setTextSize(1);
     _display->drawTextCentered(_display->width() / 2, 8, wifi ? gateway.locationName() : "Wi-Fi");
     _display->setTextSize(2);
-    _display->drawTextCentered(_display->width() / 2, 26, !wifi ? "Joining" : tempest ? "Waiting" : "Tempest");
+    _display->drawTextCentered(_display->width() / 2, 26, !wifi ? "Joining" : tempest ? "Waiting" : "Weather");
     _display->setTextSize(1);
-    _display->drawTextCentered(_display->width() / 2, 52, !wifi ? sub : tempest ? "for Tempest data" : "is turned off");
+    _display->drawTextCentered(_display->width() / 2, 52, !wifi ? sub : tempest ? "for weather data" : "is turned off");
     return;
   }
   const OledPage& p = pages[_page % n];

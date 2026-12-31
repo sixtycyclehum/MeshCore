@@ -60,7 +60,7 @@ footer{font-size:12px;color:var(--mute);text-align:center;margin:8px 0 24px}a{co
 </style></head><body><main>
 <header><h1 id="node">Tempest gateway</h1><span id="wifi" class="pill">Wi-Fi</span><span id="tp" class="pill">Tempest</span><span id="mq" class="pill">MQTT</span><span id="clk" class="pill">Clock</span></header>
 
-<section><h2>Tempest now</h2><div class="grid" id="wx"><div class="c">Waiting for data…</div></div>
+<section><h2>Weather now</h2><div class="grid" id="wx"><div class="c">Waiting for data…</div></div>
 <p class="note" id="wxnote"></p></section>
 
 <section><h2>MQTT values</h2><div class="scroll"><table><thead><tr><th>Topic</th><th>Key</th><th>Type</th><th>Ch</th><th>Value</th><th>Age</th></tr></thead><tbody id="mqv"></tbody></table></div></section>
@@ -104,8 +104,9 @@ footer{font-size:12px;color:var(--mute);text-align:center;margin:8px 0 24px}a{co
 <div><label>NTP server 2 (optional)</label><input name="ntp2" maxlength="63" placeholder="time.nist.gov"></div>
 </div></section>
 
-<section><h2>Tempest</h2><div class="form">
+<section><h2>Weather station</h2><div class="form">
 <div class="chk"><input type="checkbox" name="tempest_enabled" id="te"><label for="te" style="margin:0;color:var(--ink)">Listen for Tempest UDP</label></div>
+<div class="chk"><input type="checkbox" name="station_enabled" id="se"><label for="se" style="margin:0;color:var(--ink)">Accept station uploads</label></div>
 <div><label>First LPP channel</label><input name="tempest_channel" type="number" min="2" max="250"></div>
 <div><label>Wind units</label><select name="wind_units"><option value="0">mph</option><option value="1">m/s</option><option value="2">km/h</option><option value="3">knots</option></select></div>
 <div><label>Rain units</label><select name="rain_units"><option value="0">inches</option><option value="1">mm</option></select></div>
@@ -185,8 +186,8 @@ const TIPS={
 'Mesh node':'Name and radio. Pick a preset and a name; the rest can stay as is.',
 'Console':'Type MeshCore commands, same as the serial monitor. Try "wx", "ver" or "rain".',
 'Wi-Fi':'Needed for Tempest data, MQTT, the clock and the observer.',
-'Tempest':'Most people only need to turn this on.',
-'Tempest now':'Latest readings from your Tempest. Updates on its own.',
+'Weather station':'Where the weather comes from: a Tempest on your network, or a console that uploads here. Use one.',
+'Weather now':'Latest readings from your Tempest or weather console. Updates on its own.',
 'Channel bots':'Up to 4 bots, each with its own channel, trigger word and reply.',
 'Topic → telemetry mappings':'Each row turns one MQTT value into a telemetry reading.',
 'Weather replies':'Answers "wx" on mesh channels. Start with one bot on a channel your friends use.',
@@ -218,6 +219,7 @@ const TIPS={
 'NTP server 2':'Backup time server.',
 // tempest
 'Listen for Tempest':'The Tempest hub broadcasts on your local network. The gateway must be on the same network.',
+'Accept station uploads':'For Ecowitt and Ambient consoles (and others that upload like Weather Underground). In the console\'s Customized server settings, enter this gateway\'s IP, port 80, path /data/report?, and any of those protocols.',
 'First LPP channel':'Tempest telemetry uses 7 channel numbers starting here. Leave at 10 unless something else uses them.',
 'Wind units':'Used on this page, the screen, replies and telemetry.',
 'Rain units':'Used on this page, the screen, replies and telemetry.',
@@ -310,7 +312,8 @@ async function status(){
  $('#node').textContent=s.node||'Tempest gateway';
  if(s.version)$('#ver').textContent=`Tempest gateway v${s.version} (MeshCore ${s.meshcore_version||''})`;
  const w=s.wifi;pill($('#wifi'),w.connected?`Wi-Fi ${w.ssid} · ${w.ip} · ${w.rssi} dBm`:(w.ap?`Set-up AP ${w.ap}`:'Wi-Fi down'),w.connected);
- const t=s.tempest;pill($('#tp'),!t.enabled?'Tempest off':t.fresh?`Tempest ${t.serial||''}`:'Tempest: no data',t.enabled?t.fresh:null);
+ const t=s.tempest,on=t.enabled||t.station_enabled,src=t.source=='station'?'Station':'Tempest';
+ pill($('#tp'),!on?'Weather off':t.fresh?`${src} ${t.serial||''}`:'Weather: no data',on?t.fresh:null);
  pill($('#clk'),s.time?`${s.local_time||new Date(s.time*1000).toLocaleString()}`:`Clock not set (NTP ${s.ntp||'?'})`,s.time?true:false);
  const m=s.mqtt;pill($('#mq'),!m.enabled?'MQTT off':m.connected?'MQTT connected':'MQTT disconnected',m.enabled?m.connected:null);
  if(t.temp_c!=null){const wu=s.wind_units,ru=s.rain_units,F=t.temp_c*9/5+32;
@@ -319,10 +322,14 @@ async function status(){
   tile('Wind',fmt(t.wind_avg,1),wu,`${comp(t.wind_dir)} ${fmt(t.wind_dir,0)}° · gust ${fmt(t.wind_gust,1)}`)+
   tile('Wind now',fmt(t.wind_now,1),wu,comp(t.wind_now_dir||0))+tile('Rain today',fmt(t.rain_today,ru=='in'?2:1),ru)+
   tile('UV',fmt(t.uv,1),'')+tile('Light',Math.round(t.lux||0).toLocaleString(),'lux',fmt(t.solar_wm2,0)+' W/m²')+
-  tile('Lightning',t.strikes_hour,'/hr',t.strikes_hour?fmt(t.last_strike_km,0)+' km last':'')+tile('Tempest batt',fmt(t.battery_v,2),'V');
+  (t.has_lightning?tile('Lightning',t.strikes_hour,'/hr',t.strikes_hour?fmt(t.last_strike_km,0)+' km last':''):'')+
+  (t.battery_v>0?tile(t.source=='station'?'Sensor batt':'Tempest batt',fmt(t.battery_v,2),'V'):t.batt_low>=0?tile('Sensor batt',t.batt_low?'Low':'OK',''):'');
   }
- $('#wxnote').textContent=(t.temp_c!=null?`Last report ${age(t.age_s)} ago · LPP channels ${t.channel}–${t.channel+6} · `:'')+
-  (t.udp_packets?`${t.udp_packets} UDP packets heard, last "${t.udp_last_type}" from ${t.udp_last_from}`:'No Tempest UDP packets heard yet (port 50222). The hub must be on the same network/VLAN.');
+ const notes=[];if(t.temp_c!=null)notes.push(`Last report ${age(t.age_s)} ago · LPP channels ${t.channel}–${t.channel+6}`);
+ if(t.station_uploads)notes.push(`${t.station_uploads} station uploads, last from ${t.station_from} (${t.station_kind.trim()})`);
+ if(t.enabled)notes.push(t.udp_packets?`${t.udp_packets} UDP packets heard, last "${t.udp_last_type}" from ${t.udp_last_from}`:'No Tempest UDP packets heard yet (port 50222)');
+ if(t.station_enabled&&!t.station_uploads)notes.push(`No station uploads yet: point the console at http://${s.wifi.ip||'this-ip'}/data/report?`);
+ $('#wxnote').textContent=notes.join(' · ');
  $('#mqv').innerHTML=(m.values||[]).map(v=>`<tr><td>${esc(v.topic)}</td><td>${esc(v.key)}</td><td>${v.type}</td><td>${v.channel}</td><td>${v.value==null?'–':fmt(v.value,2)}</td><td class="${v.fresh===false?'err':''}">${age(v.age_s)}</td></tr>`).join('')||'<tr><td colspan="6" class="c">No mappings enabled</td></tr>';
  }catch(e){pill($('#wifi'),'Offline?',false)}
 }
@@ -338,7 +345,7 @@ const TZS=[['Eastern (Detroit, New York)','EST5EDT,M3.2.0,M11.1.0'],['Central (C
 const tzsel=$('#tzsel');tzsel.innerHTML=TZS.map(([l,v])=>`<option value="${v}">${l}</option>`).join('')+'<option value="">Custom…</option>';
 function syncTz(){const v=f.tz.value;tzsel.value=TZS.some(t=>t[1]==v)?v:'';$('#tzcustom').style.display=tzsel.value?'none':''}
 tzsel.addEventListener('change',()=>{if(tzsel.value)f.tz.value=tzsel.value;$('#tzcustom').style.display=tzsel.value?'none':''});
-function chmap(){const c=+f.tempest_channel.value;$('#chmap').innerHTML=`Ch ${c}: air (temp, humidity, pressure) · ${c+1}: wind (direction + avg speed) · ${c+2}: gust · ${c+3}: rain today · ${c+4}: UV + lux · ${c+5}: lightning count (+ km) · ${c+6}: Tempest battery`}
+function chmap(){const c=+f.tempest_channel.value;$('#chmap').innerHTML=`Ch ${c}: air (temp, humidity, pressure) · ${c+1}: wind (direction + avg speed) · ${c+2}: gust · ${c+3}: rain today · ${c+4}: UV + lux · ${c+5}: lightning count (+ km) · ${c+6}: sensor battery (if reported)`}
 const TOKS=['loc','temp','tempf','tempc','rh','dew','pres','trend','pchange','wind','speed','gust','dir','deg','rain','uv','lux','solar','lightning','strikes','batt','time','age','node','mqtt1','mqtt2','mqtt3','mqtt4','mqtt5','mqtt6','mqtt7','mqtt8'];
 function tplHtml(label,val,ph){return `<label>${label} template (blank = default)</label><textarea data-t maxlength="159" placeholder="${esc(ph)}">${esc(val)}</textarea>
  <div class="toks">${TOKS.map(t=>`<button type="button" class="ghost" data-tok="${t}">{${t}}</button>`).join('')}</div><div class="prev"><span class="n"></span><span class="pt">…</span></div>`}

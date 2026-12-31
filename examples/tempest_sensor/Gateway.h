@@ -12,7 +12,7 @@
 #include <CayenneLPP.h>
 
 // Tempest gateway's own version (MeshCore's is FIRMWARE_VERSION). Bump for every release.
-#define GATEWAY_VERSION    "1.4.1"
+#define GATEWAY_VERSION    "1.5.0"
 
 #define GW_MAX_MQTT_MAPS   8
 #define GW_BOTS            4    // channel bots
@@ -103,6 +103,8 @@ struct GatewayConfig {
   char     bot_region[32];
   // ---- v6 additions ----
   char     dm_template[GW_TEMPLATE_LEN];   // reply to a "wx" DM; blank = default template
+  // ---- v7 additions ----
+  uint8_t  station_enabled;    // accept uploads from Ecowitt / Ambient / Weather Underground consoles
 };
 
 // One channel bot. Stored separately from GatewayConfig (NVS keys "bot0".."bot3").
@@ -148,7 +150,17 @@ struct TempestData {
   float    rapid_wind_ms;
   float    rapid_wind_dir;
   int      rssi_hub;
+  // which source filled this in, and what it can measure
+  uint8_t  source;             // WX_SRC_*
+  bool     has_lightning;      // Tempest always; stations only with a lightning sensor
+  int8_t   batt_low;           // stations: 1 = low, 0 = OK, -1 = unknown (Tempest reports volts instead)
 };
+
+enum { WX_SRC_NONE = 0, WX_SRC_TEMPEST = 1, WX_SRC_STATION = 2 };
+
+// Readings a weather console sent us over HTTP ("Customized server" upload: Ecowitt, Ambient or
+// Weather Underground protocol). `get` returns a field's value, or NULL if it wasn't sent.
+typedef const char* (*StationField)(void* ctx, const char* name);
 
 struct MqttValue {
   bool     valid;
@@ -214,6 +226,9 @@ public:
   bool inSetup() const;                          // hotspot up and not on Wi-Fi
   bool wifiConfigured() const { return _cfg.wifi_ssid[0] != 0; }
   bool wifiConnected() const;
+  bool wxEnabled() const { return _cfg.tempest_enabled || _cfg.station_enabled; }
+  bool stationEnabled() const { return _cfg.station_enabled; }
+  bool handleStationUpload(StationField get, void* ctx, const char* from_ip);   // false = not weather data
   bool apActive() const { return _ap_active; }
   const char* apName() const { return _ap_name; }
   const char* hostName() const { return _host_name; }   // mDNS name, without ".local"
@@ -238,6 +253,12 @@ private:
   void udpLoop();
   void mqttLoop();
   void handleTempestPacket(const char* buf, size_t len);
+  void binStrikes(uint32_t epoch, uint16_t count);   // lightning: add to the per-minute bins, refresh the hourly total
+  void recordPressure(uint32_t epoch);               // pressure history for the 3-h trend
+  int32_t       _st_light_prev = -1;   // station's daily lightning counter at the last upload
+  uint32_t      _st_uploads = 0;
+  char          _st_last_from[16] = "";
+  char          _st_last_kind[40] = "";   // "Ecowitt GW3000A_V1.0.6"
   void handleMqttMessage(const char* topic, const uint8_t* payload, unsigned int len);
   void startWeb();
   void lock();

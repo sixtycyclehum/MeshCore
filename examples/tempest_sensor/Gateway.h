@@ -105,6 +105,7 @@ struct GatewayConfig {
   char     dm_template[GW_TEMPLATE_LEN];   // reply to a "wx" DM; blank = default template
   // ---- v7 additions ----
   uint8_t  station_enabled;    // accept uploads from Ecowitt / Ambient / Weather Underground consoles
+  uint16_t station_port;       // extra port that takes uploads and serves nothing else (0 = off); safe to port-forward
 };
 
 // One channel bot. Stored separately from GatewayConfig (NVS keys "bot0".."bot3").

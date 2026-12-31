@@ -38,13 +38,16 @@ In the console's settings (Ecowitt web page / app, or Ambient's awnet app):
 | Setting | Value |
 |---|---|
 | Server | the gateway's IP (give it a fixed DHCP lease) |
-| Port | 80 |
+| Port | 80, or 8888 (upload-only) |
 | Path | `/data/report?` |
 | Protocol | Ecowitt, Ambient, or Wunderground |
 
 **Accept station uploads** is on by default (Web page → Weather station). Rain today comes from
 the console, pressure from its indoor sensor, and lightning only if a lightning sensor is paired.
 Use either a Tempest or a console, not both.
+
+Port 8888 takes uploads and nothing else (no settings page), so forward that one if a console
+sends from another house. Change it under **Upload-only port** (0 = off; reboot to apply).
 
 ## Telemetry
 

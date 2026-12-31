@@ -35,6 +35,7 @@ static WiFiUDP        udp;
 static WiFiClient     mqtt_net;
 static PubSubClient   mqtt(mqtt_net);
 static AsyncWebServer* web = nullptr;
+static AsyncWebServer* upload_web = nullptr;   // upload-only port: no settings, no login page
 static bool           udp_started = false;
 static bool           ntp_started = false;
 static uint32_t       next_ntp_push = 0;
@@ -308,6 +309,7 @@ void Gateway::setDefaults() {
   copyStr(_cfg.location, sizeof(_cfg.location), "mytown");   // placeholder: starts every reply until changed
   _cfg.tempest_enabled = 1;
   _cfg.station_enabled = 1;   // harmless when unused: only requests carrying weather fields count
+  _cfg.station_port = 8888;
   _cfg.tempest_channel = 10;
   _cfg.wind_units = WIND_MPH;
   _cfg.rain_units = RAIN_IN;
@@ -439,6 +441,7 @@ String Gateway::configJson() {
   d["tz"] = _cfg.tz;
   d["tempest_enabled"] = (bool)_cfg.tempest_enabled;
   d["station_enabled"] = (bool)_cfg.station_enabled;
+  d["station_port"] = _cfg.station_port;
   d["tempest_channel"] = _cfg.tempest_channel;
   d["wind_units"] = _cfg.wind_units;
   d["rain_units"] = _cfg.rain_units;
@@ -521,6 +524,7 @@ bool Gateway::applyConfigJson(const char* body, size_t len, String& err) {
   if (d["tz"].is<const char*>()) copyStr(c.tz, sizeof(c.tz), d["tz"]);
   if (!d["tempest_enabled"].isNull()) c.tempest_enabled = d["tempest_enabled"].as<bool>();
   if (!d["station_enabled"].isNull()) c.station_enabled = d["station_enabled"].as<bool>();
+  if (!d["station_port"].isNull()) { int sp = d["station_port"].as<int>(); c.station_port = (sp == 80 || sp < 0 || sp > 65535) ? 0 : sp; }
   if (!d["tempest_channel"].isNull()) {
     int ch = d["tempest_channel"].as<int>();
     if (ch < 2 || ch > 248) { err = "Tempest channel must be 2-248 (it uses 7 channels)"; return false; }
@@ -1040,6 +1044,7 @@ String Gateway::statusJson() {
   tj["udp_last_from"] = _udp_last_from;
   tj["udp_last_type"] = _udp_last_type;
   tj["station_enabled"] = (bool)_cfg.station_enabled;
+  tj["station_port"] = _cfg.station_port;
   tj["station_uploads"] = _st_uploads;
   tj["station_from"] = _st_last_from;
   tj["station_kind"] = _st_last_kind;
@@ -1999,4 +2004,14 @@ void Gateway::startWeb() {
     req->send(404, "text/plain", "Not found");
   });
   web->begin();
+
+  // Upload-only port: answers weather uploads and nothing else, so it can be forwarded from the
+  // internet without exposing the settings page. Changing the port takes a reboot.
+  if (_cfg.station_port) {
+    upload_web = new AsyncWebServer(_cfg.station_port);
+    upload_web->onNotFound([](AsyncWebServerRequest* req) {
+      if (!stationUpload(req)) req->send(404, "text/plain", "Not found");
+    });
+    upload_web->begin();
+  }
 }

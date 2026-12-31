@@ -107,6 +107,7 @@ footer{font-size:12px;color:var(--mute);text-align:center;margin:8px 0 24px}a{co
 <section><h2>Weather station</h2><div class="form">
 <div class="chk"><input type="checkbox" name="tempest_enabled" id="te"><label for="te" style="margin:0;color:var(--ink)">Listen for Tempest UDP</label></div>
 <div class="chk"><input type="checkbox" name="station_enabled" id="se"><label for="se" style="margin:0;color:var(--ink)">Accept station uploads</label></div>
+<div><label>Upload-only port</label><input name="station_port" type="number" min="0" max="65535"></div>
 <div><label>First LPP channel</label><input name="tempest_channel" type="number" min="2" max="250"></div>
 <div><label>Wind units</label><select name="wind_units"><option value="0">mph</option><option value="1">m/s</option><option value="2">km/h</option><option value="3">knots</option></select></div>
 <div><label>Rain units</label><select name="rain_units"><option value="0">inches</option><option value="1">mm</option></select></div>
@@ -219,7 +220,8 @@ const TIPS={
 'NTP server 2':'Backup time server.',
 // tempest
 'Listen for Tempest':'The Tempest hub broadcasts on your local network. The gateway must be on the same network.',
-'Accept station uploads':'For Ecowitt and Ambient consoles (and others that upload like Weather Underground). In the console\'s Customized server settings, enter this gateway\'s IP, port 80, path /data/report?, and any of those protocols.',
+'Accept station uploads':'For Ecowitt and Ambient consoles (and others that upload like Weather Underground). In the console\'s Customized server settings, enter this gateway\'s IP, the upload port (or 80), path /data/report?, and any of those protocols.',
+'Upload-only port':'Takes weather uploads and nothing else, so it is the one to port-forward if a console sends from another house. Port 80 also takes uploads on your own network. 0 = off. Takes effect after a reboot.',
 'First LPP channel':'Tempest telemetry uses 7 channel numbers starting here. Leave at 10 unless something else uses them.',
 'Wind units':'Used on this page, the screen, replies and telemetry.',
 'Rain units':'Used on this page, the screen, replies and telemetry.',
@@ -328,7 +330,7 @@ async function status(){
  const notes=[];if(t.temp_c!=null)notes.push(`Last report ${age(t.age_s)} ago · LPP channels ${t.channel}–${t.channel+6}`);
  if(t.station_uploads)notes.push(`${t.station_uploads} station uploads, last from ${t.station_from} (${t.station_kind.trim()})`);
  if(t.enabled)notes.push(t.udp_packets?`${t.udp_packets} UDP packets heard, last "${t.udp_last_type}" from ${t.udp_last_from}`:'No Tempest UDP packets heard yet (port 50222)');
- if(t.station_enabled&&!t.station_uploads)notes.push(`No station uploads yet: point the console at http://${s.wifi.ip||'this-ip'}/data/report?`);
+ if(t.station_enabled&&!t.station_uploads)notes.push(`No station uploads yet: point the console at ${s.wifi.ip||'this IP'}, port ${t.station_port||80}, path /data/report?`);
  $('#wxnote').textContent=notes.join(' · ');
  $('#mqv').innerHTML=(m.values||[]).map(v=>`<tr><td>${esc(v.topic)}</td><td>${esc(v.key)}</td><td>${v.type}</td><td>${v.channel}</td><td>${v.value==null?'–':fmt(v.value,2)}</td><td class="${v.fresh===false?'err':''}">${age(v.age_s)}</td></tr>`).join('')||'<tr><td colspan="6" class="c">No mappings enabled</td></tr>';
  }catch(e){pill($('#wifi'),'Offline?',false)}
